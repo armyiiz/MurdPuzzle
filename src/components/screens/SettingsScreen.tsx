@@ -1,55 +1,31 @@
-import React from 'react';
-import { ScreenState } from '../../types/level';
+import { useState } from 'react';
+import { caseCatalog } from '../../data/allCases';
 
-export function SettingsScreen({ setScreen, setSolvedCases }: { setScreen: (s: ScreenState) => void, setSolvedCases: (c: string[]) => void }) {
-  const handleResetAll = () => {
-    if (window.confirm('คุณแน่ใจหรือไม่ที่จะรีเซ็ตคดีทั้งหมด? ข้อมูลการปลดล็อกจะหายไปทั้งหมด!')) {
-      setSolvedCases([]);
-      localStorage.removeItem('solvedCases');
-      setScreen('MENU');
-    }
-  };
+export function SettingsScreen({ onSetProgress }: { onSetProgress: (ids: string[]) => boolean }) {
+  const [status, setStatus] = useState('');
 
-  const handleUnlockAll = () => {
-    const password = window.prompt('กรุณากรอกรหัสผ่านเพื่อปลดล็อก:');
-    if (password === 'UNLOCK') {
-      const allIds = Array.from({ length: 100 }, (_, i) => 'case_' + String(i + 1).padStart(2, '0'));
-      setSolvedCases(allIds);
-      localStorage.setItem('solvedCases', JSON.stringify(allIds));
-      window.alert('ปลดล็อกทุกด่านสำเร็จ!');
-    }
-  };
+  function resetCompletion() {
+    if (!window.confirm('รีเซ็ตสถานะปิดคดีและการปลดล็อกหรือไม่? ตาราง โน้ต และร่างคำตอบในแต่ละคดีจะยังอยู่')) return;
+    setStatus(onSetProgress([]) ? 'รีเซ็ตสถานะปิดคดีแล้ว' : 'เครื่องนี้บันทึกการรีเซ็ตไม่สำเร็จ');
+  }
 
   return (
-    <div className="animate-fadeIn max-w-xl mx-auto pb-24 px-4">
-      <div className="murdle-card flex flex-col items-center">
-        <h2 className="murdle-section-title mb-8 border-b-[4px] border-black pb-4 text-center w-full">
-          ⚙️ ตั้งค่า
-        </h2>
-
-        <div className="flex flex-col space-y-6 w-full">
-          <button
-            onClick={handleResetAll}
-            className="murdle-button-primary w-full text-lg"
-          >
-            🧹 รีเซ็ตข้อมูลการเล่นทั้งหมด
-          </button>
-
-          <button
-            onClick={handleUnlockAll}
-            className="murdle-button-secondary w-full text-lg"
-          >
-            🔓 (ADMIN) ปลดล็อกทุกด่าน
-          </button>
-        </div>
-
-        <button
-          onClick={() => setScreen('MENU')}
-          className="mt-12 murdle-button-secondary text-lg px-8 w-full text-center"
-        >
-          ⬅️ กลับหน้าหลัก
-        </button>
-      </div>
+    <div className="mp-settings">
+      <h1>ตั้งค่า</h1>
+      <section className="mp-panel">
+        <h2>ข้อมูลการเล่น</h2>
+        <p>ตาราง โน้ต คำให้การ และร่างคำตอบจะบันทึกในเบราว์เซอร์นี้โดยอัตโนมัติ</p>
+        <button className="mp-button mp-button-quiet" type="button" onClick={resetCompletion}>รีเซ็ตสถานะปิดคดี</button>
+        {status && <p role="status">{status}</p>}
+      </section>
+      {process.env.NODE_ENV === 'development' && (
+        <section className="mp-panel">
+          <h2>ทดสอบในเครื่อง</h2>
+          <button className="mp-button mp-button-quiet" type="button" onClick={() => {
+            setStatus(onSetProgress(caseCatalog.map(caseData => caseData.id)) ? 'เปิดคดีทั้งหมดสำหรับทดสอบแล้ว' : 'บันทึกสถานะทดสอบไม่สำเร็จ');
+          }}>เปิดคดีทั้งหมดสำหรับทดสอบ</button>
+        </section>
+      )}
     </div>
   );
 }

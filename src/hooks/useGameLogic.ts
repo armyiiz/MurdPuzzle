@@ -1,266 +1,104 @@
-import { useState, useCallback, useRef } from 'react';
-import { Category } from '../types/level';
+import { useRef, useState } from 'react';
+import type { Category } from '../types/level';
 
 export type CellState = 'empty' | 'O' | 'X' | '?' | 'A';
-
-// To uniquely identify a sub-grid block
-export type BlockId = `${string}-${string}`;
-
-// Structure to hold the state of the entire grid
-// Outer key is BlockId, inner key is `${rowItem}-${colItem}`
+export type ManualMark = Exclude<CellState, 'empty' | 'A'>;
 export type GridState = Record<string, Record<string, CellState>>;
 
-export function useGameLogic(categories: Category[], solution: Record<string, string>[]) {
-  const [gridState, setGridState] = useState<GridState>({});
-  const [gridHistory, setGridHistory] = useState<GridState[]>([]);
-  const gridStateRef = useRef<GridState>({});
+const historyLimit = 50;
 
-  // Helper to generate the unique ID for a block
-  const getBlockId = (cat1: Category | string, cat2: Category | string): BlockId => {
-    const id1 = typeof cat1 === 'string' ? cat1 : cat1.id;
-    const id2 = typeof cat2 === 'string' ? cat2 : cat2.id;
-    const sorted = [id1, id2].sort();
-    return `${sorted[0]}-${sorted[1]}`;
-  };
+function pairKey(first: string, second: string) {
+  return [first, second].sort().join('-');
+}
 
-  const getCellKey = (item1: string, item2: string) => {
-    const sorted = [item1, item2].sort();
-    return `${sorted[0]}-${sorted[1]}`;
-  };
+function applyAutoCrosses(grid: GridState, categories: Category[]): GridState {
+  const next = Object.fromEntries(Object.entries(grid).map(([key, cells]) => [
+    key, Object.fromEntries(Object.entries(cells).filter(([, state]) => state !== 'A' && state !== 'empty')),
+  ]));
 
-  const calculateAutoCrosses = useCallback((state: GridState): GridState => {
-    const newState = Object.fromEntries(
-      Object.entries(state).map(([blockId, cells]) => [blockId, { ...cells }])
-    ) as GridState;
+  categories.forEach((row, index) => {
+    for (const column of categories.slice(index + 1)) {
+      const cells = next[pairKey(row.id, column.id)];
+      if (!cells) continue;
 
-    // Step A: Strip away ALL current 'A' states on the entire board
-    for (const block in newState) {
-      for (const cell in newState[block]) {
-        if (newState[block][cell] === 'A') {
-          newState[block][cell] = 'empty';
-        }
-      }
-    }
-
-    // Step B: Loop through the board and process 'O's
-    for (const blockId in newState) {
-      for (const cellKey in newState[blockId]) {
-        if (newState[blockId][cellKey] === 'O') {
-          // Identify the two items from cellKey and two categories from blockId
-          // However, we have blockId like "catId1-catId2" and cellKey like "item1-item2".
-          // We need a way to reliably iterate the rows and columns for that subgrid.
-          // Since we need to know the categories' items, we can find them from the `categories` array.
-
-          const [id1, id2] = blockId.split('-');
-          const cat1 = categories.find(c => String(c.id) === id1);
-          const cat2 = categories.find(c => String(c.id) === id2);
-
-          if (!cat1 || !cat2) continue;
-
-          // Now find which item belongs to which category
-          const [itemA, itemB] = cellKey.split('-');
-          let item1 = '', item2 = '';
-
-          if (cat1.items.includes(itemA) && cat2.items.includes(itemB)) {
-            item1 = itemA;
-            item2 = itemB;
-          } else if (cat1.items.includes(itemB) && cat2.items.includes(itemA)) {
-            item1 = itemB;
-            item2 = itemA;
-          } else {
-            // Might happen if item names overlap but generally we can assume they match one of the permutations
-            continue;
+      for (const rowItem of row.items) {
+        for (const columnItem of column.items) {
+          if (cells[pairKey(rowItem, columnItem)] !== 'O') continue;
+          for (const other of row.items) {
+            const key = pairKey(other, columnItem);
+            if (!cells[key]) cells[key] = 'A';
           }
-
-          // Step C: Change any 'empty' cells in that subgrid's row and column to 'A'
-          cat1.items.forEach(i1 => {
-            if (i1 !== item1) {
-              const rowCellKey = getCellKey(i1, item2);
-              if (!newState[blockId][rowCellKey] || newState[blockId][rowCellKey] === 'empty') {
-                newState[blockId][rowCellKey] = 'A';
-              }
-            }
-          });
-
-          cat2.items.forEach(i2 => {
-            if (i2 !== item2) {
-              const colCellKey = getCellKey(item1, i2);
-              if (!newState[blockId][colCellKey] || newState[blockId][colCellKey] === 'empty') {
-                newState[blockId][colCellKey] = 'A';
-              }
-            }
-          });
-        }
-      }
-    }
-
-    return newState;
-  }, [categories]);
-
-  const toggleCell = useCallback((cat1: Category, cat2: Category, item1: string, item2: string) => {
-    const previousState = gridStateRef.current;
-    const blockId = getBlockId(cat1, cat2);
-    let newState: GridState = {
-      ...previousState,
-      [blockId]: { ...(previousState[blockId] ?? {}) },
-    };
-
-    const cellKey = getCellKey(item1, item2);
-    let currentState = newState[blockId][cellKey] || 'empty';
-    if (currentState === 'A') {
-      currentState = 'empty';
-    }
-
-    let nextState: CellState;
-    if (currentState === 'empty') nextState = 'X';
-    else if (currentState === 'X') nextState = 'O';
-    else if (currentState === 'O') nextState = '?';
-    else nextState = 'empty';
-
-    // Unique 'O' Rule: clear existing 'O's in the row and column.
-    if (nextState === 'O') {
-      cat1.items.forEach(i1 => {
-        if (i1 !== item1) {
-          const rowCellKey = getCellKey(i1, item2);
-          if (newState[blockId][rowCellKey] === 'O') {
-            newState[blockId][rowCellKey] = 'empty';
-          }
-        }
-      });
-      cat2.items.forEach(i2 => {
-        if (i2 !== item2) {
-          const colCellKey = getCellKey(item1, i2);
-          if (newState[blockId][colCellKey] === 'O') {
-            newState[blockId][colCellKey] = 'empty';
-          }
-        }
-      });
-    }
-
-    newState[blockId][cellKey] = nextState;
-    newState = calculateAutoCrosses(newState);
-
-    setGridHistory(history => history.length >= 50
-      ? [...history.slice(1), previousState]
-      : [...history, previousState]
-    );
-    gridStateRef.current = newState;
-    setGridState(newState);
-  }, [calculateAutoCrosses]);
-
-  const undo = useCallback(() => {
-    setGridHistory(prevHistory => {
-      if (prevHistory.length === 0) return prevHistory;
-      const newHistory = [...prevHistory];
-      const previousState = newHistory.pop()!;
-      gridStateRef.current = previousState;
-      setGridState(previousState);
-      return newHistory;
-    });
-  }, []);
-
-  const saveGridState = useCallback((testimonyStates: Record<number, number>, notes: string, levelId: string) => {
-    const saveData = {
-      gridState,
-      testimonyStates,
-      notes,
-    };
-    localStorage.setItem(`murdle_save_${levelId}`, JSON.stringify(saveData));
-  }, [gridState]);
-
-  const loadGridState = useCallback((levelId: string): { testimonyStates: Record<number, number>, notes: string } | null => {
-    const saved = localStorage.getItem(`murdle_save_${levelId}`);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      const loadedGridState = parsed.gridState || {};
-
-      // Calculate auto crosses immediately after loading a saved state
-      // to act as a self-healing mechanism.
-      const recalculatedState = calculateAutoCrosses(loadedGridState);
-
-      gridStateRef.current = recalculatedState;
-      setGridState(recalculatedState);
-      setGridHistory([]);
-      return {
-        testimonyStates: parsed.testimonyStates || {},
-        notes: parsed.notes || '',
-      };
-    }
-    return null;
-  }, [calculateAutoCrosses]);
-
-  const getCellState = useCallback((cat1: Category, cat2: Category, item1: string, item2: string): CellState => {
-    const blockId = getBlockId(cat1, cat2);
-    if (!gridState[blockId]) return 'empty';
-
-    const cellKey = getCellKey(item1, item2);
-    return gridState[blockId][cellKey] || 'empty';
-  }, [gridState]);
-
-  const validateSolution = useCallback(() => {
-    const validCells = new Set<string>();
-    const requiredOs = categories.length * (categories.length - 1) / 2 * categories[0].items.length;
-
-    // Precompute all valid O placements
-    for (const sol of solution) {
-      const keys = Object.keys(sol);
-      for (let i = 0; i < keys.length; i++) {
-        for (let j = i + 1; j < keys.length; j++) {
-          const cat1 = keys[i];
-          const cat2 = keys[j];
-          const item1 = sol[cat1];
-          const item2 = sol[cat2];
-
-          const blockId = getBlockId(cat1, cat2);
-          const cellKey = getCellKey(item1, item2);
-          validCells.add(`${blockId}:::${cellKey}`);
-        }
-      }
-    }
-
-    const incorrectCells: { blockId: string, cellKey: string }[] = [];
-    let placedOs = 0;
-
-    // Check user's grid state
-    for (const [blockId, cells] of Object.entries(gridState)) {
-      for (const [cellKey, state] of Object.entries(cells)) {
-        if (state === 'O') {
-          placedOs++;
-          if (!validCells.has(`${blockId}:::${cellKey}`)) {
-            incorrectCells.push({ blockId, cellKey });
+          for (const other of column.items) {
+            const key = pairKey(rowItem, other);
+            if (!cells[key]) cells[key] = 'A';
           }
         }
       }
     }
+  });
+  return next;
+}
 
-    const isComplete = placedOs === requiredOs && incorrectCells.length === 0;
+type Board = { grid: GridState; history: GridState[] };
 
-    return {
-      isComplete,
-      incorrectCells
-    };
-  }, [gridState, solution, categories]);
+export function useGameLogic(categories: Category[], initialGrid: GridState, onChange: (grid: GridState) => void) {
+  const [board, setBoard] = useState<Board>(() => ({
+    grid: applyAutoCrosses(initialGrid, categories),
+    history: [],
+  }));
+  const latest = useRef(board);
 
-  // ----------------------------------------------------
-  // ฟังก์ชันใหม่สำหรับล้างตาราง (ที่อลิซเพิ่มเข้าไป)
-  // ----------------------------------------------------
-  const resetGrid = useCallback(() => {
-    setGridHistory(h => h.length >= 50 ? [...h.slice(1), gridState] : [...h, gridState]);
-    gridStateRef.current = {};
-    setGridState({});
-  }, [gridState]);
+  function commit(grid: GridState, history: GridState[]) {
+    const next = { grid, history };
+    latest.current = next;
+    setBoard(next);
+    onChange(grid);
+  }
+
+  function record(grid: GridState) {
+    const previous = latest.current;
+    commit(grid, [...previous.history.slice(1 - historyLimit), previous.grid]);
+  }
+
+  function markCell(row: Category, column: Category, rowItem: string, columnItem: string, mark: ManualMark) {
+    const current = latest.current.grid;
+    const blockKey = pairKey(row.id, column.id);
+    const cellKey = pairKey(rowItem, columnItem);
+    const cells = { ...current[blockKey] };
+    const wasMarked = cells[cellKey] === mark;
+
+    if (wasMarked) {
+      delete cells[cellKey];
+    } else {
+      if (mark === 'O') {
+        for (const item of row.items) {
+          const key = pairKey(item, columnItem);
+          if (cells[key] === 'O') delete cells[key];
+        }
+        for (const item of column.items) {
+          const key = pairKey(rowItem, item);
+          if (cells[key] === 'O') delete cells[key];
+        }
+      }
+      cells[cellKey] = mark;
+    }
+
+    record(applyAutoCrosses({ ...current, [blockKey]: cells }, categories));
+  }
+
+  function undo() {
+    const { history } = latest.current;
+    const previous = history.at(-1);
+    if (previous) commit(previous, history.slice(0, -1));
+  }
 
   return {
-    gridState,
-    toggleCell,
-    getCellState,
-    getBlockId,
-    getCellKey,
-    validateSolution,
-    resetGrid,
+    getCellState: (row: Category, column: Category, rowItem: string, columnItem: string): CellState =>
+      board.grid[pairKey(row.id, column.id)]?.[pairKey(rowItem, columnItem)] ?? 'empty',
+    markCell,
     undo,
-    saveGridState,
-    loadGridState,
-    canUndo: gridHistory.length > 0
+    resetGrid: () => record({}),
+    canUndo: board.history.length > 0,
+    hasMarks: Object.values(board.grid).some(cells => Object.keys(cells).length > 0),
   };
 }

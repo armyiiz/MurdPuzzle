@@ -1,13 +1,13 @@
 {
-  "name": "แฟ้มคดีปริศนา โลจิโก",
-  "short_name": "Murdle TH",
-  "description": "เกมสืบสวนสอบสวน ไขคดีปริศนาฉบับภาษาไทย เล่นได้แม้ออฟไลน์",
+  "name": "MurdPuzzle · แฟ้มคดีปริศนา",
+  "short_name": "MurdPuzzle",
+  "description": "เกมสืบสวนตรรกะภาษาไทย อ่านเบาะแสแล้วเชื่อมหลักฐานในสมุดนักสืบ",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f8fafc",
-  "theme_color": "#1e293b",
+  "background_color": "#f8f3e9",
+  "theme_color": "#f8f3e9",
   "orientation": "portrait",
   "icons": [
     {

@@ -1,208 +1,132 @@
-import React, { memo, useMemo, useState } from 'react';
-import { Category } from '../types/level';
-import { CellState } from '../hooks/useGameLogic';
-import { getIconClass, getIconColor } from '../utils/emojiHelper';
+import { useState } from 'react';
+import type { CSSProperties } from 'react';
+import type { Category } from '../types/level';
+import type { CellState, ManualMark } from '../hooks/useGameLogic';
+import { getIconClass } from '../utils/emojiHelper';
 
-interface LogicGridProps {
+type LogicGridProps = {
   categories: Category[];
-  getCellState: (cat1: Category, cat2: Category, item1: string, item2: string) => CellState;
-  toggleCell: (cat1: Category, cat2: Category, item1: string, item2: string) => void;
-  isCellError?: (cat1: Category, cat2: Category, item1: string, item2: string) => boolean;
-  seedString?: string;
-}
-
-const STATE_LABELS: Record<CellState, string> = {
-  empty: 'ยังไม่ระบุ',
-  O: 'ใช่',
-  X: 'ไม่ใช่',
-  '?': 'ไม่แน่ใจ',
-  A: 'ตัดออกอัตโนมัติ',
+  getCellState: (row: Category, column: Category, rowItem: string, columnItem: string) => CellState;
+  markCell: (row: Category, column: Category, rowItem: string, columnItem: string, mark: ManualMark) => void;
 };
 
-type SelectedGridCell = {
-  rowCatId: string;
-  rowItem: string;
-  colCatId: string;
-  colItem: string;
+const marks: { state: ManualMark; glyph: string; label: string }[] = [
+  { state: 'X', glyph: '×', label: 'ตัดออก' },
+  { state: 'O', glyph: '✓', label: 'ยืนยัน' },
+  { state: '?', glyph: '?', label: 'สงสัย' },
+];
+const glyphs: Record<CellState, string> = { empty: '', O: '✓', X: '×', '?': '?', A: '−' };
+const stateLabels: Record<CellState, string> = {
+  empty: 'ยังไม่ระบุ', O: 'ยืนยัน', X: 'ตัดออก', '?': 'สงสัย', A: 'ตัดออกอัตโนมัติ',
 };
 
-function getStateClass(state: CellState) {
-  if (state === 'O') return 'logic-grid-cell-yes';
-  if (state === 'X') return 'logic-grid-cell-no';
-  if (state === '?') return 'logic-grid-cell-maybe';
-  if (state === 'A') return 'logic-grid-cell-auto';
-  return '';
-}
+type GridItem = { category: Category; name: string; groupStart: boolean };
+const makeItems = (categories: Category[]): GridItem[] => categories.flatMap(category =>
+  category.items.map((name, index) => ({ category, name, groupStart: index === 0 })),
+);
 
-function StateMark({ state }: { state: CellState }) {
-  const iconClass = 'logic-grid-mark fa-sharp fa-solid fa-fw';
+export function LogicGrid({ categories, getCellState, markCell }: LogicGridProps) {
+  const [mark, setMark] = useState<ManualMark>('X');
+  const [zoomed, setZoomed] = useState(false);
+  const [selection, setSelection] = useState<{ row: GridItem; column: GridItem } | { item: GridItem } | null>(null);
+  const columns = makeItems(categories.slice(1));
+  const rowCategories = [categories[0], ...categories.slice(2).reverse()];
+  const largeGrid = columns.length > 8;
+  const activePair = selection && 'row' in selection ? selection : null;
 
-  if (state === 'O') return <i aria-hidden="true" className={`${iconClass} logic-grid-state-mark fa-check`} />;
-  if (state === 'X') return <i aria-hidden="true" className={`${iconClass} logic-grid-state-mark fa-xmark`} />;
-  if (state === '?') return <i aria-hidden="true" className={`${iconClass} logic-grid-note-mark fa-question`} />;
-  if (state === 'A') return <i aria-hidden="true" className={`${iconClass} logic-grid-note-mark fa-ban`} />;
-  return null;
-}
+  function label(item: GridItem) {
+    return item.category.name + ': ' + item.name;
+  }
 
-type GridCellButtonProps = {
-  rowCat: Category;
-  colCat: Category;
-  rowItem: string;
-  colItem: string;
-  state: CellState;
-  isError: boolean;
-  isLane: boolean;
-  isSelected: boolean;
-  isGroupOrigin: boolean;
-  onToggle: LogicGridProps['toggleCell'];
-  onSelect: React.Dispatch<React.SetStateAction<SelectedGridCell | null>>;
-  cellStyle?: React.CSSProperties;
-};
+  function drawHeading(item: GridItem, scope: 'row' | 'col') {
+    return (
+      <th key={item.category.id + item.name} scope={scope} className={item.groupStart ? 'mp-grid-heading mp-grid-heading-start' : 'mp-grid-heading'}>
+        <button type="button" aria-label={label(item)} title={label(item)} onClick={() => setSelection({ item })}>
+          <i className={getIconClass(item.category.id, item.name)} aria-hidden="true" />
+        </button>
+      </th>
+    );
+  }
 
-const GridCellButton = memo(function GridCellButton({
-  rowCat,
-  colCat,
-  rowItem,
-  colItem,
-  state,
-  isError,
-  isLane,
-  isSelected,
-  isGroupOrigin,
-  onToggle,
-  onSelect,
-  cellStyle,
-}: GridCellButtonProps) {
-  return (
-    <td
-      style={cellStyle}
-      className={`logic-grid-play-cell ${isGroupOrigin ? 'logic-grid-group-frame' : ''} ${getStateClass(state)} ${isError ? 'logic-grid-cell-error' : ''} ${isLane && !isSelected ? 'logic-grid-cell-lane' : ''} ${isSelected ? 'logic-grid-cell-selected' : ''} ${state !== 'empty' ? 'logic-grid-marked-cell' : ''}`}
-    >
-      <button
-        type="button"
-        onClick={() => {
-          onSelect({ rowCatId: rowCat.id, rowItem, colCatId: colCat.id, colItem });
-          onToggle(rowCat, colCat, rowItem, colItem);
-        }}
-        aria-pressed={state !== 'empty'}
-        className="logic-grid-cell-button"
-        aria-label={`${rowCat.name}: ${rowItem} กับ ${colCat.name}: ${colItem}, สถานะปัจจุบัน: ${STATE_LABELS[state]}. กดเพื่อเปลี่ยนสถานะ`}
-      >
-        <StateMark state={state} />
-      </button>
-    </td>
-  );
-});
-
-export function LogicGrid({ categories, getCellState, toggleCell, isCellError, seedString }: LogicGridProps) {
-  const [selectedCell, setSelectedCell] = useState<SelectedGridCell | null>(null);
-  if (categories.length < 3) return null;
+  let selectionText = 'แตะหัวแถวหรือช่องเพื่อดูชื่อ';
+  if (selection && 'row' in selection) {
+    const { row, column } = selection;
+    selectionText = row.name + ' กับ ' + column.name + ' · ' + stateLabels[getCellState(row.category, column.category, row.name, column.name)];
+  } else if (selection) {
+    selectionText = label(selection.item);
+  }
 
   return (
-    <DesktopLogicGrid
-      categories={categories}
-      getCellState={getCellState}
-      toggleCell={toggleCell}
-      isCellError={isCellError}
-      seedString={seedString}
-      selectedCell={selectedCell}
-      setSelectedCell={setSelectedCell}
-    />
-  );
-}
-
-type DesktopLogicGridProps = LogicGridProps & {
-  selectedCell: SelectedGridCell | null;
-  setSelectedCell: React.Dispatch<React.SetStateAction<SelectedGridCell | null>>;
-};
-
-function DesktopLogicGrid({ categories, getCellState, toggleCell, isCellError, seedString, selectedCell, setSelectedCell }: DesktopLogicGridProps) {
-  const numCats = categories.length;
-  const topCategories = categories.slice(1);
-  const leftCategories = useMemo(() => [categories[0], ...[...categories.slice(2)].reverse()], [categories]);
-  const totalCols = 1 + topCategories.reduce((count, cat) => count + cat.items.length, 0);
-  const totalRows = 1 + leftCategories.reduce((count, cat) => count + cat.items.length, 0);
-  const isCompactGrid = totalCols > 10 || totalRows > 10;
-  const isDenseGrid = totalCols > 12 || totalRows > 12;
-  const cellGapRem = isDenseGrid ? 0.1 : isCompactGrid ? 0.14 : 0.18;
-  const maxCellSize = isDenseGrid ? '3rem' : isCompactGrid ? '3.5rem' : '4rem';
-  const fittedCellSize = `min(${maxCellSize}, calc((100vw - 3rem) / ${totalCols}), calc((100dvh - 12rem) / ${totalRows}))`;
-  const cellStyle = useMemo<React.CSSProperties>(() => ({
-    boxSizing: 'border-box',
-    width: fittedCellSize,
-    height: fittedCellSize,
-  }), [fittedCellSize]);
-  const tableStyle = useMemo(() => ({
-    '--logic-cell-size': fittedCellSize,
-    '--logic-cell-gap': `${cellGapRem}rem`,
-  }) as React.CSSProperties, [cellGapRem, fittedCellSize]);
-  const getGroupSpan = (itemCount: number) => {
-    const cellSizes = Array.from({ length: itemCount }, () => fittedCellSize).join(' + ');
-    const totalGap = Math.max(0, itemCount - 1) * cellGapRem;
-    return `calc(${cellSizes} + ${totalGap}rem)`;
-  };
-
-  return (
-    <div className="logic-grid-scroll" aria-label="ตารางตรรกะสำหรับตัดตัวเลือก">
-      <table style={tableStyle} className={`logic-grid-table ${isCompactGrid ? 'logic-grid-compact' : ''}`}>
-        <tbody>
-          <tr>
-            <td style={cellStyle} className="logic-grid-corner-cell"><i className="fa-solid fa-grip" aria-hidden="true" /></td>
-            {topCategories.flatMap(cat => cat.items.map((item, itemIndex) => (
-              <td key={`top-${cat.id}-${item}`} style={cellStyle} className="logic-grid-header-cell">
-                <div className="logic-grid-icon-wrap" title={`${cat.name}: ${item}`}>
-                  <i aria-hidden="true" className={`${getIconClass(cat.id, item)} logic-grid-icon`} style={{ color: getIconColor(itemIndex, seedString, cat.id) }} />
-                </div>
-              </td>
-            )))}
-          </tr>
-
-          {leftCategories.flatMap((rowCat, rowCatIndex) => {
-            const numCols = numCats - 1 - rowCatIndex;
-            const rowTopCategories = topCategories.slice(0, numCols);
-            return rowCat.items.map((rowItem, rowItemIndex) => (
-              <tr key={`${rowCat.id}-${rowItem}`}>
-                <td style={cellStyle} className="logic-grid-header-cell logic-grid-row-header">
-                  <div className="logic-grid-icon-wrap" title={`${rowCat.name}: ${rowItem}`}>
-                    <i aria-hidden="true" className={`${getIconClass(rowCat.id, rowItem)} logic-grid-icon`} style={{ color: getIconColor(rowItemIndex, seedString, rowCat.id) }} />
-                  </div>
-                </td>
-                {rowTopCategories.flatMap(colCat => colCat.items.map((colItem, colItemIndex) => {
-                  const state = getCellState(rowCat, colCat, rowItem, colItem);
-                  const isSelected = Boolean(selectedCell && selectedCell.rowCatId === rowCat.id && selectedCell.rowItem === rowItem && selectedCell.colCatId === colCat.id && selectedCell.colItem === colItem);
-                  const isLane = Boolean(selectedCell && selectedCell.rowCatId === rowCat.id && selectedCell.colCatId === colCat.id && (selectedCell.rowItem === rowItem || selectedCell.colItem === colItem));
-                  const isGroupOrigin = rowItemIndex === 0 && colItemIndex === 0;
-                  const groupCellStyle = isGroupOrigin ? ({
-                    ...cellStyle,
-                    '--logic-group-width': getGroupSpan(colCat.items.length),
-                    '--logic-group-height': getGroupSpan(rowCat.items.length),
-                  } as React.CSSProperties) : cellStyle;
-                  return (
-                    <GridCellButton
-                      key={`${colCat.id}-${colItem}`}
-                      rowCat={rowCat}
-                      colCat={colCat}
-                      rowItem={rowItem}
-                      colItem={colItem}
-                      state={state}
-                      isError={isCellError ? isCellError(rowCat, colCat, rowItem, colItem) : false}
-                      isLane={isLane}
-                      isSelected={isSelected}
-                      isGroupOrigin={isGroupOrigin}
-                      onToggle={toggleCell}
-                      onSelect={setSelectedCell}
-                      cellStyle={groupCellStyle}
-                    />
-                  );
-                }))}
-                {topCategories.slice(numCols).flatMap(cat => cat.items.map(item => (
-                  <td key={`empty-${rowCat.id}-${rowItem}-${cat.id}-${item}`} style={cellStyle} className="logic-grid-empty-cell" />
-                )))}
+    <div className="mp-logic">
+      {largeGrid && (
+        <div className="mp-grid-toolbar">
+          <span>{zoomed ? 'เลื่อนตารางเพื่อดูทุกคู่' : 'ภาพรวมทุกคู่หมวด'}</span>
+          <button className="mp-button mp-button-quiet" type="button" onClick={() => setZoomed(!zoomed)} aria-pressed={zoomed}>
+            <i className={zoomed ? 'fa-solid fa-compress' : 'fa-solid fa-expand'} aria-hidden="true" />
+            {zoomed ? 'พอดีจอ' : 'ขยายตาราง'}
+          </button>
+        </div>
+      )}
+      <div className="mp-grid-card">
+        <div className={zoomed ? 'mp-grid-viewport mp-grid-zoom' : 'mp-grid-viewport'} style={{ '--grid-columns': columns.length + 1 } as CSSProperties}>
+          <table className="mp-grid-table" aria-label="ตารางตรรกะ">
+            <thead>
+              <tr>
+                <td className="mp-grid-corner"><i className="fa-solid fa-grip" aria-hidden="true" /></td>
+                {columns.map(item => drawHeading(item, 'col'))}
               </tr>
-            ));
-          })}
-        </tbody>
-      </table>
+            </thead>
+            <tbody>
+              {rowCategories.flatMap((category, categoryIndex) => {
+                const visibleCount = categories.slice(1, categories.length - categoryIndex).reduce((count, item) => count + item.items.length, 0);
+                return makeItems([category]).map(row => (
+                <tr key={category.id + row.name} className={row.groupStart ? 'mp-grid-row-start' : undefined}>
+                  {drawHeading(row, 'row')}
+                  {columns.map((column, columnIndex) => {
+                    const key = column.category.id + column.name;
+                    if (columnIndex >= visibleCount) return <td key={key} className="mp-grid-empty" />;
+                    const state = getCellState(row.category, column.category, row.name, column.name);
+                    const sameGroup = activePair?.row.category.id === row.category.id && activePair.column.category.id === column.category.id;
+                    const selected = sameGroup && activePair.row.name === row.name && activePair.column.name === column.name;
+                    const lane = sameGroup &&
+                      (activePair.row.name === row.name || activePair.column.name === column.name);
+                    return (
+                      <td key={key} className={column.groupStart ? 'mp-grid-play mp-grid-group-start' : 'mp-grid-play'}>
+                        <button
+                          type="button"
+                          data-mark={state}
+                          data-pair-selected={selected || undefined}
+                          data-lane={lane || undefined}
+                          aria-label={label(row) + ' กับ ' + label(column) + ' · ' + stateLabels[state]}
+                          onClick={event => {
+                            const cell = event.currentTarget;
+                            setSelection({ row, column });
+                            if (largeGrid && !zoomed && cell.clientWidth < 24) {
+                              setZoomed(true);
+                              requestAnimationFrame(() => cell.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+                              return;
+                            }
+                            markCell(row.category, column.category, row.name, column.name, mark);
+                          }}
+                        >{glyphs[state]}</button>
+                      </td>
+                    );
+                  })}
+                </tr>
+                ));
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="mp-grid-selection" aria-live="polite">{selectionText}</p>
+      </div>
+      <div className="mp-mark-picker" role="group" aria-label="เลือกเครื่องหมาย">
+        {marks.map(option => (
+          <button className="mp-button mp-button-quiet" key={option.state} type="button" aria-pressed={mark === option.state} onClick={() => setMark(option.state)}>
+            <b aria-hidden="true">{option.glyph}</b>{option.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

@@ -1,5 +1,24 @@
 /* Hallmark - tokens: MurdPuzzle case hub - genre: playful - anchor hue: crimson */
 :root {
+  --case-paper: #f8f3e9;
+  --case-surface: #fffcf5;
+  --case-ink: #222620;
+  --case-muted: #655e54;
+  --case-rule: #ded4c2;
+  --case-wine: #782f3e;
+  --case-wine-dark: #46232f;
+  --case-rose: #f1e0de;
+  --case-tan: #efe6d4;
+  --case-gold: #f2d6a1;
+  --case-pine: #345348;
+  --case-mint: #e2ebe3;
+  --case-night: #141f2b;
+  --case-shadow: #33251924;
+  --case-clear: transparent;
+  --case-scrim: #24221c9e;
+  --case-font-body: 'MurdPuzzle Sans', 'Noto Sans Thai', 'Leelawadee UI', Tahoma, sans-serif;
+  --case-font-display: 'MurdPuzzle Serif', 'Noto Serif Thai', 'Leelawadee UI', Tahoma, serif;
+
   --color-paper: oklch(0.985 0.018 88);
   --color-paper-2: oklch(0.955 0.035 82);
   --color-surface: oklch(0.994 0.008 98);

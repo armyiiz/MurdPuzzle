@@ -1,103 +1,52 @@
-import React from 'react';
-import FocusTrap from 'focus-trap-react';
 import anagramDict from '../../data/anagramDictionary.json';
+import { CaseDialog } from './CaseDialog';
 
-interface DecrypterProps {
+type DecrypterProps = {
   onClose: () => void;
   cipherInput: string;
   setCipherInput: (input: string) => void;
+};
+
+function substitute(value: string, transform: (index: number) => number) {
+  return value.replace(/[a-zA-Z]/g, character => {
+    const base = character >= 'a' ? 97 : 65;
+    return String.fromCharCode(base + transform(character.charCodeAt(0) - base));
+  });
 }
 
+const dictionary: Record<string, string> = anagramDict;
+
 export function Decrypter({ onClose, cipherInput, setCipherInput }: DecrypterProps) {
+  function close() {
+    setCipherInput('');
+    onClose();
+  }
+
+  const words = cipherInput.trim().split(/\s+/).map(raw => {
+    const letters = raw.replace(/[^a-zA-Z]/g, '');
+    const sorted = letters.toLowerCase().split('').sort().join('');
+    return { text: (dictionary[sorted] ?? sorted) || raw, match: Boolean(dictionary[sorted]) };
+  });
+
   return (
-    <FocusTrap active={true}>
-      <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => { onClose(); setCipherInput(''); }}>
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="decrypter-title"
-          className="murdle-modal max-w-md w-full p-6 flex flex-col relative"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <h3 id="decrypter-title" className="murdle-section-title text-black mb-4 border-b-[4px] border-black pb-2 flex items-center gap-2">
-            <span className="text-3xl">🧮</span> เครื่องมือถอดรหัส
-          </h3>
-
-          <div className="mb-6">
-            <label className="block text-black font-bold mb-2 uppercase tracking-widest text-sm">ใส่รหัสลับที่นี่:</label>
-            <textarea
-              className="murdle-input h-24 font-bold"
-              placeholder="เช่น ZTVMG..."
-              value={cipherInput}
-              onChange={(e) => setCipherInput(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-4 mb-8">
-            <div className="murdle-card-compact !border-[2px] !p-3 !shadow-[2px_2px_0_#1DACD6]">
-              <div className="text-[10px] bg-murdle-accent text-white px-2 py-1 inline-block font-bold uppercase tracking-widest mb-2 border border-black">Next Letter Code (ขยับอักษร +1)</div>
-              <div className="font-mono text-murdle-accent font-bold break-words min-h-[1.5rem]">
-                {cipherInput.split('').map((char, idx) => {
-                  if (/[a-zA-Z]/.test(char)) {
-                    const isUpper = char === char.toUpperCase();
-                    const code = char.charCodeAt(0);
-                    const base = isUpper ? 65 : 97;
-                    return <span key={idx}>{String.fromCharCode(base + ((code - base + 1) % 26))}</span>;
-                  }
-                  return <span key={idx}>{char}</span>;
-                })}
-                {!cipherInput && '-'}
-              </div>
-            </div>
-
-            <div className="murdle-card-compact !border-[2px] !p-3 !shadow-[2px_2px_0_#1DACD6]">
-              <div className="text-[10px] bg-murdle-accent text-white px-2 py-1 inline-block font-bold uppercase tracking-widest mb-2 border border-black">Atbash (A=Z, Z=A)</div>
-              <div className="font-mono text-murdle-accent font-bold break-words min-h-[1.5rem]">
-                {cipherInput.split('').map((char, idx) => {
-                  if (/[a-zA-Z]/.test(char)) {
-                    const isUpper = char === char.toUpperCase();
-                    const code = char.charCodeAt(0);
-                    const base = isUpper ? 65 : 97;
-                    return <span key={idx}>{String.fromCharCode(base + (25 - (code - base)))}</span>;
-                  }
-                  return <span key={idx}>{char}</span>;
-                })}
-                {!cipherInput && '-'}
-              </div>
-            </div>
-
-            <div className="murdle-card-compact !border-[2px] !p-3 !shadow-[2px_2px_0_#1DACD6]">
-              <div className="text-[10px] bg-murdle-accent text-white px-2 py-1 inline-block font-bold uppercase tracking-widest mb-2 border border-black">Smart Anagram (ค้นหาคำศัพท์)</div>
-              <div className="font-mono font-bold break-words min-h-[1.5rem] flex flex-wrap gap-1">
-                {cipherInput.split(/\s+/).map((word, idx) => {
-                  const cleanWord = word.replace(/[^a-zA-Z]/g, '');
-                  if (!cleanWord) return <span key={idx} className="text-black">{word}</span>;
-
-                  const sorted = cleanWord.toLowerCase().split('').sort().join('');
-                  const matched = (anagramDict as Record<string, string>)[sorted];
-
-                  return matched
-                    ? <span key={idx} className="text-black bg-murdle-success px-1 border border-green-600">{matched}</span>
-                    : <span key={idx} className="text-murdle-accent">{sorted}</span>;
-                })}
-                {!cipherInput && '-'}
-              </div>
-              <div className="text-[10px] text-murdle-muted mt-2 font-bold leading-tight">
-                <span className="text-black">สีเขียว:</span> เจอคำศัพท์ในฐานข้อมูล <br/>
-                <span className="text-murdle-accent">สีฟ้า:</span> ไม่เจอคำศัพท์ (เรียง A-Z ให้เฉยๆ)
-              </div>
-            </div>
-          </div>
-
-          <button
-            onClick={() => { onClose(); setCipherInput(''); }}
-            aria-label="ปิดเครื่องมือถอดรหัส"
-            className="murdle-button-primary w-full text-lg uppercase tracking-widest"
-          >
-            ❌ ปิด
-          </button>
-        </div>
-      </div>
-    </FocusTrap>
+    <CaseDialog title="เครื่องมือถอดรหัส" closeLabel="ปิดเครื่องมือถอดรหัส" onClose={close}>
+      <label htmlFor="mp-cipher-input">ใส่รหัสลับ</label>
+      <textarea id="mp-cipher-input" rows={3} placeholder="เช่น ZTVMG…" value={cipherInput} onChange={event => setCipherInput(event.target.value)} />
+      <section className="mp-panel">
+        <h3>ขยับอักษร +1</h3>
+        <p className="mp-decoder-output">{substitute(cipherInput, index => (index + 1) % 26) || '—'}</p>
+      </section>
+      <section className="mp-panel">
+        <h3>Atbash · A สลับกับ Z</h3>
+        <p className="mp-decoder-output">{substitute(cipherInput, index => 25 - index) || '—'}</p>
+      </section>
+      <section className="mp-panel">
+        <h3>สลับตัวอักษรหาคำศัพท์</h3>
+        <p className="mp-decoder-output">
+          {cipherInput.trim() ? words.map((word, index) => word.match ? <strong key={index}>{word.text} </strong> : <span key={index}>{word.text} </span>) : '—'}
+        </p>
+        <small>คำตัวหนาคือคำที่พบในพจนานุกรม คำอื่นแสดงตัวอักษรที่เรียงแล้ว</small>
+      </section>
+    </CaseDialog>
   );
 }

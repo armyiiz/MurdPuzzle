@@ -1,74 +1,72 @@
-import React from 'react';
-import { LevelData, ScreenState } from '../../types/level';
-import { allCases } from '../../data/allCases';
+import { useState } from 'react';
+import type { LevelData } from '../../types/level';
+import { allCases, caseCatalog, caseLevels, caseNumber, caseTitle, isCaseAvailable } from '../../data/allCases';
 
-export function CaseSelect({ level, setScreen, setSelectedCase, solvedCases }: { level: number, setScreen: (s: ScreenState) => void, setSelectedCase: (c: LevelData) => void, solvedCases: string[] }) {
-  const cases = allCases[level as keyof typeof allCases] || [];
-  const solvedInLevel = cases.filter((c: LevelData) => solvedCases.includes(c.id)).length;
-  const progressPercent = cases.length ? Math.round((solvedInLevel / cases.length) * 100) : 0;
+type Filter = 'all' | 'available' | 'solved';
+
+type CaseSelectProps = {
+  level: number;
+  solvedCases: string[];
+  openIds: string[];
+  onLevels: () => void;
+  onPlay: (caseData: LevelData) => void;
+};
+
+const filters: { id: Filter; label: string }[] = [
+  { id: 'all', label: 'ทั้งหมด' },
+  { id: 'available', label: 'เปิดได้' },
+  { id: 'solved', label: 'ปิดแล้ว' },
+];
+
+export function CaseSelect({ level, solvedCases, openIds, onLevels, onPlay }: CaseSelectProps) {
+  const [filter, setFilter] = useState<Filter>('all');
+  const cases = allCases[level] ?? [];
+  const done = cases.filter(caseData => solvedCases.includes(caseData.id)).length;
+  const availableCases = cases.filter(caseData => {
+    if (filter === 'solved') return solvedCases.includes(caseData.id);
+    if (filter === 'available') return !solvedCases.includes(caseData.id) && isCaseAvailable(caseData.id, solvedCases);
+    return true;
+  });
+  const name = caseLevels.find(item => item.id === level)?.title;
 
   return (
-    <div className="animate-fadeIn mx-auto max-w-6xl">
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="murdle-paper-strip murdle-mono mb-3 inline-flex px-3 py-1 text-xs font-bold uppercase">
-            Case Archive
-          </div>
-          <h2 className="murdle-section-title text-3xl">รายการคดีระดับ {level}</h2>
-        </div>
-        <div className="min-w-56">
-          <div className="murdle-stat-chip mb-2 justify-between gap-3 px-3 text-sm font-bold">
-            <span>ปิดแล้ว</span>
-            <span>{solvedInLevel}/{cases.length}</span>
-          </div>
-          <div className="case-progress-track h-2">
-            <div className="case-progress-bar" style={{ width: `${progressPercent}%` }} />
-          </div>
-        </div>
+    <section className="mp-archive">
+      <p className="mp-kicker">ระดับ {level} <span aria-hidden="true" /> {name}</p>
+      <h1>แฟ้มคดีทั้งหมด</h1>
+      <div className="mp-archive-controls">
+        <span>ปิดแล้ว {done}/{cases.length} คดี</span>
+        <button className="mp-button mp-button-quiet" type="button" onClick={onLevels}>
+          <i className="fa-solid fa-layer-group" aria-hidden="true" /> เลือกระดับ
+        </button>
       </div>
-
-      <div className="murdle-case-grid">
-        {cases.map((c: LevelData) => {
-          const isSolved = solvedCases.includes(c.id);
-          const caseNum = parseInt(c.id.replace('case_', ''), 10);
-          const isUnlocked = caseNum === 1 || solvedCases.includes('case_' + String(caseNum - 1).padStart(2, '0'));
-
+      <div className="mp-filters" role="group" aria-label="กรองแฟ้มคดี">
+        {filters.map(option => (
+          <button className="mp-button mp-button-quiet" type="button" key={option.id} aria-pressed={filter === option.id} onClick={() => setFilter(option.id)}>{option.label}</button>
+        ))}
+      </div>
+      <ul className="mp-case-list">
+        {availableCases.map(caseData => {
+          const solved = solvedCases.includes(caseData.id);
+          const available = isCaseAvailable(caseData.id, solvedCases);
+          const previous = caseCatalog[caseCatalog.indexOf(caseData) - 1];
+          const status = solved ? 'ปิดคดีแล้ว' : openIds.includes(caseData.id) ? 'กำลังสืบ' : available ? 'เปิดแฟ้มได้' : 'ปลดล็อกเมื่อปิดคดี ' + caseNumber(previous.id);
+          const contents = (
+            <>
+              <span className="mp-case-number">{caseNumber(caseData.id)}</span>
+              <span className="mp-entry-copy"><strong>{caseTitle(caseData)}</strong><small>{status}</small></span>
+              <i className={'fa-solid ' + (solved ? 'fa-check' : available ? 'fa-arrow-right' : 'fa-lock')} aria-hidden="true" />
+            </>
+          );
           return (
-            <button
-              key={c.id}
-              onClick={() => { if (isUnlocked) { setSelectedCase(c); setScreen('GAME'); } }}
-              disabled={!isUnlocked}
-              className={`case-file-card flex min-h-40 flex-col justify-between p-4 text-left ${
-                !isUnlocked
-                  ? 'cursor-not-allowed opacity-60'
-                  : isSolved
-                    ? 'bg-murdle-success cursor-pointer'
-                    : 'cursor-pointer'
-              }`}
-            >
-              <div className={!isUnlocked ? "opacity-40" : ""}>
-                <div className="mb-4 flex items-center justify-between gap-3">
-                  <span className="murdle-paper-strip murdle-mono px-2.5 py-0.5 text-[10px] font-bold uppercase text-black">
-                    {c.id}
-                  </span>
-                  <span className={`murdle-stat-chip !min-h-8 !px-2 text-[10px] font-black ${
-                    isSolved ? 'murdle-status-success' : !isUnlocked ? 'text-murdle-muted' : ''
-                  }`}>
-                    {!isUnlocked ? 'Locked' : isSolved ? 'Closed' : 'Open'}
-                  </span>
-                </div>
-
-                <h3 className="text-lg font-black leading-tight text-black">{c.level_name}</h3>
-              </div>
-
-              <div className="mt-5 flex items-center justify-between gap-3 text-sm font-black text-black">
-                <span>{!isUnlocked ? 'ล็อก' : isSolved ? 'ปิดคดี' : 'เปิดแฟ้ม'}</span>
-                <i className={`fa-solid ${!isUnlocked ? 'fa-lock' : isSolved ? 'fa-check' : 'fa-arrow-right'}`} aria-hidden="true"></i>
-              </div>
-            </button>
+            <li key={caseData.id}>
+              {available ? (
+                <button className="mp-case-row mp-case-unlocked" type="button" onClick={() => onPlay(caseData)}>{contents}</button>
+              ) : <div className="mp-case-row">{contents}</div>}
+            </li>
           );
         })}
-      </div>
-    </div>
+      </ul>
+      {!availableCases.length && <p className="mp-empty">ไม่มีคดีที่ตรงกับตัวกรองนี้</p>}
+    </section>
   );
 }

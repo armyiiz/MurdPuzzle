@@ -1,14 +1,15 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "./game.css";
 
 export const metadata: Metadata = {
-  title: "ไขคดีปริศนา | เกมสืบสวนตรรกะภาษาไทย",
+  title: "MurdPuzzle | แฟ้มคดีปริศนา",
   description: "เกม logic detective puzzle ภาษาไทยสำหรับมือถือ ไขคดีด้วยเบาะแส ตารางตรรกะ และสรุปรูปคดี",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "ไขคดีปริศนา",
+    title: "MurdPuzzle",
   },
   icons: {
     icon: "/favicon.ico",
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#FFFDF5",
+  themeColor: "#F8F3E9",
 };
 
 export default function RootLayout({

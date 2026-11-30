@@ -6,21 +6,21 @@ A locked design system for the app. Every screen should feel like a modern case 
 playful
 
 ## Macrostructure family
-- Marketing pages: Marquee Case Desk with a progress/status rail.
-- App pages: Mobile-first Case Reader with a dedicated full-screen Detective Notebook; desktop may expand the same model into a split workspace.
-- Content pages: Long Document with compact teaching cards.
+- Home: a featured case with its play button before the cover artwork on mobile, followed by the archive entry.
+- Game: a case reader and a full-grid notebook. On narrow screens, clues can open above the lower part of the grid as a sheet. On wide screens, clues sit beside the grid.
+- Archive: numbered case rows with progress, filters, and readable unlock requirements.
 
 ## Theme
-- Paper: warm ivory, not beige-heavy.
-- Ink: dark coffee black.
-- Accent: crimson for primary action.
-- Secondary accents: cyan for active tools, violet-pink for game energy.
-- Rule: soft amber-grey borders, reserving hard black for grid logic and high-emphasis evidence.
+- Paper: warm ivory with lighter opaque reading surfaces.
+- Ink: charcoal with a warm secondary text color.
+- Accent: wine red for navigation and primary controls, with gold on the dark case cover.
+- Feedback: green for confirmed matches and closed cases, muted rose for exclusions, and tan for unsure and automatic marks. Each board status also has a symbol.
+- Rule: thin warm borders around the notebook, archive, and dialogs.
 
 ## Typography
-- Display: Leelawadee UI / Noto Sans Thai, weight 800, normal.
-- Body: Noto Sans Thai / Leelawadee UI, weight 400-700.
-- Mono: Courier New for case IDs, status chips, and system labels.
+- Display: self-hosted Noto Serif Thai, weight 500–700, normal.
+- Body: self-hosted Noto Sans Thai, weight 400–700.
+- Mono: system monospace for cipher results.
 
 ## Spacing
 4-point named scale in `tokens.css`. Screens should use compact vertical rhythm on mobile and wider breathing room on desktop.
@@ -36,16 +36,15 @@ playful
 - The case reader has one persistent primary control: เปิดสมุดนักสืบ.
 - Notebook controls keep stable names and positions; never swap Grid/Clues labels based on current mode.
 - The full-screen notebook shows the complete grid on every viewport; do not replace it with category-pair selectors on mobile.
-- Save case progress quietly; Undo and Clear live inside the notebook rather than global navigation.
+- Save case progress on changes. Show write failures in the reader and notebook. Put Undo at the top of the notebook and Clear in its tools.
 
 ## CTA voice
-- Primary CTA: crimson filled button, 8px radius, short action text.
-- Secondary CTA: light surface button with border and subtle hover lift.
+- Primary CTA: wine red fill with short action text and an 8px radius. Gold fill on the illustrated cover.
+- Secondary CTA: light surface button with a thin border.
 
 ## What Pages Must Share
 - Warm investigative background.
-- Crimson primary action.
-- Cyan active/tool state.
-- 8px card radius.
-- Mono case labels.
+- Wine red primary actions and navigation state.
+- Quiet surfaces and borders that match the case reader.
+- Readable Thai labels for tools and status.
 - Bottom dock and top nav should feel like the same product.

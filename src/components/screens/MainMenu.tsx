@@ -1,67 +1,54 @@
-import React from 'react';
-import { ScreenState } from '../../types/level';
+import type { LevelData } from '../../types/level';
+import { caseCatalog, caseLevels, caseNumber, caseTitle } from '../../data/allCases';
 
-export function MainMenu({ setScreen, solvedCases }: { setScreen: (s: ScreenState) => void, solvedCases: string[] }) {
-  const closedCases = solvedCases.length;
-  const progressPercent = Math.min(100, Math.round((closedCases / 100) * 100));
-  const remainingCases = Math.max(0, 100 - closedCases);
+type MainMenuProps = {
+  featuredCase?: LevelData;
+  isResume: boolean;
+  ready: boolean;
+  completed: number;
+  onPlay: (caseData: LevelData) => void;
+  onArchive: () => void;
+};
+
+export function MainMenu({ featuredCase, isResume, ready, completed, onPlay, onArchive }: MainMenuProps) {
+  const firstCase = featuredCase?.id === 'case_01';
+  const title = featuredCase ? caseTitle(featuredCase) : '';
+  const level = caseLevels.find(item => item.id === featuredCase?.difficulty);
 
   return (
-    <div className="animate-fadeIn mx-auto flex max-w-6xl flex-col gap-4 sm:gap-5">
-      <section className="murdle-case-hero px-5 py-6 sm:px-8 sm:py-8">
-        <div className="case-hero-layout">
-          <div className="relative z-10 max-w-2xl">
-            <div className="murdle-paper-strip murdle-mono mb-4 inline-flex px-3 py-1 text-xs font-bold uppercase">
-              MurdPuzzle Case Desk
-            </div>
-            <h1 className="murdle-display text-balance">ไขคดีปริศนา</h1>
-            <p className="mt-4 max-w-xl text-base font-semibold leading-relaxed text-murdle-muted sm:text-lg">
-              เปิดแฟ้มใหม่ ไล่หลักฐาน แล้วปิดคดีให้ครบทั้งชุด
-            </p>
-
-            <div className="mt-6 grid grid-cols-3 gap-2 sm:max-w-lg">
-              <div className="murdle-stat-chip flex-col">
-                <span className="text-[10px] text-murdle-muted">Closed</span>
-                <span className="text-lg">{closedCases}/100</span>
-              </div>
-              <div className="murdle-stat-chip flex-col">
-                <span className="text-[10px] text-murdle-muted">Progress</span>
-                <span className="text-lg">{progressPercent}%</span>
-              </div>
-              <div className="murdle-stat-chip flex-col">
-                <span className="text-[10px] text-murdle-muted">Left</span>
-                <span className="text-lg">{remainingCases}</span>
-              </div>
-            </div>
-
-            <div className="case-progress-track mt-5 h-3">
-              <div className="case-progress-bar transition-[width] duration-300" style={{ width: `${progressPercent}%` }} />
-            </div>
+    <div className="mp-home">
+      <h1>แฟ้มคดีปริศนา</h1>
+      {featuredCase ? (
+        <article className={firstCase ? 'mp-hero mp-hero-hollywood' : 'mp-hero'}>
+          <div className="mp-hero-copy">
+            <p className="mp-kicker">คดี {caseNumber(featuredCase.id)} <span aria-hidden="true" /> {level?.title}</p>
+            <h2>{firstCase ? <>คดีฆาตกรรม<br />กลางฮอลลีวูด</> : title}</h2>
+            <button className="mp-button mp-button-gold" type="button" disabled={!ready} onClick={() => onPlay(featuredCase)}>
+              {isResume ? 'สืบคดีต่อ' : firstCase ? 'เริ่มคดีแรก' : 'เปิดคดีถัดไป'}
+              <i className="fa-solid fa-arrow-right" aria-hidden="true" />
+            </button>
           </div>
-
-          <div className="case-hero-art" aria-hidden="true">
-            <span className="case-hero-pin"></span>
-            <span className="case-hero-thread"></span>
-            <span className="case-hero-note"></span>
-            <span className="case-hero-photo"></span>
-          </div>
+          {firstCase ? (
+            <div className="mp-hero-scene" role="img" aria-label="คฤหาสน์ในฮอลลีวูดฮิลส์ยามค่ำ" />
+          ) : (
+            <div className="mp-hero-file" aria-hidden="true"><i className="fa-solid fa-folder-open" /></div>
+          )}
+        </article>
+      ) : (
+        <div className="mp-panel mp-finished">
+          <strong>ปิดครบ {caseCatalog.length} คดีแล้ว</strong>
+          <p>เปิดแฟ้มเพื่อกลับไปทบทวนคดีที่เคยสืบได้ทุกเมื่อ</p>
         </div>
-      </section>
+      )}
 
-      <section className="case-action-grid">
-        <button onClick={() => setScreen('LEVEL_SELECT')} className="murdle-button-primary case-action-card min-h-16 text-xl">
-          <i className="fa-solid fa-play" aria-hidden="true"></i>
-          เริ่มไขคดี
-        </button>
-        <button onClick={() => setScreen('HOW_TO_PLAY')} className="murdle-button-secondary case-action-card min-h-16 text-lg">
-          <i className="fa-solid fa-circle-question" aria-hidden="true"></i>
-          วิธีการเล่น
-        </button>
-        <button onClick={() => setScreen('SETTINGS')} className="murdle-button-secondary case-action-card min-h-16 text-lg">
-          <i className="fa-solid fa-gear" aria-hidden="true"></i>
-          ตั้งค่า
-        </button>
-      </section>
+      <button className="mp-entry" type="button" onClick={onArchive}>
+        <span className="mp-entry-icon"><i className="fa-solid fa-folder-open" aria-hidden="true" /></span>
+        <span className="mp-entry-copy">
+          <strong>แฟ้มคดีทั้งหมด</strong>
+          <small>{completed ? 'ปิดแล้ว ' + completed + ' จาก ' + caseCatalog.length + ' คดี' : caseCatalog.length + ' คดี · ' + caseLevels.length + ' ระดับความยาก'}</small>
+        </span>
+        <i className="fa-solid fa-chevron-right" aria-hidden="true" />
+      </button>
     </div>
   );
 }

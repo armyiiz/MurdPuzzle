@@ -1,702 +1,478 @@
-import React, { useState, useEffect } from 'react';
-import { LevelData, Category, Profiles, ProfileItem } from '../../types/level';
-import { getIconClass, getIconColor, extractEmojiAndText } from '../../utils/emojiHelper';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { LevelData, Profiles } from '../../types/level';
+import { caseLevels, caseNumber, caseTitle } from '../../data/allCases';
+import { readCaseProgress, writeCaseProgress } from '../../data/caseProgress';
+import type { AccusationDraft, CaseProgress } from '../../data/caseProgress';
 import { useGameLogic } from '../../hooks/useGameLogic';
+import { extractEmojiAndText, getIconClass } from '../../utils/emojiHelper';
 import { LogicGrid } from '../LogicGrid';
 import { ExhibitB } from '../modals/ExhibitB';
 import { ExhibitC } from '../modals/ExhibitC';
 import { ExhibitD } from '../modals/ExhibitD';
 import { Decrypter } from '../modals/Decrypter';
 import { ProfileModal } from '../modals/ProfileModal';
-import dailyMasterData from '../../data/dailymasterdata.json';
+import { CaseDialog } from '../modals/CaseDialog';
 
-type ProfileCategoryKey = keyof Profiles;
-type SetSolvedCases = React.Dispatch<React.SetStateAction<string[]>>;
+const accusationFields = [
+  { key: 'suspect', category: 'suspects', label: 'คนร้าย' },
+  { key: 'weapon', category: 'weapons', label: 'อาวุธ' },
+  { key: 'location', category: 'locations', label: 'สถานที่' },
+  { key: 'motive', category: 'motives', label: 'แรงจูงใจ' },
+] as const;
 
-function getProfileItems(profiles: Profiles | undefined, key: ProfileCategoryKey): ProfileItem[] {
-  return profiles?.[key] ?? [];
+const testimonyLabels = ['สถานะ ?', '✓ พูดจริง', '× โกหก'];
+const starterHints: Record<string, string[]> = {
+  case_01: [
+    'เริ่มจากเบาะแสข้อ 02 ค่ะ มีคนหนึ่งถูกระบุพร้อมวัตถุที่ถืออยู่ ลองหาสองชื่อนี้ในตาราง',
+    'เบาะแสข้อ 01 พูดถึงออรีโอลินกับเจ้าของส้อมในฐานะคนละคน ลองใช้ × ที่คู่ของสองรายการนี้',
+    'เทียบเก้าอี้กำมะหยี่สีแดงในข้อ 04 กับรายละเอียดของแต่ละห้อง แล้วดูว่าข้อ 05 บอกสถานที่เกิดเหตุอย่างไร',
+  ],
+  case_76: [
+    'ข้อ 01 และ 02 จับคู่คนกับแรงจูงใจได้ทันที ลงสองคู่นี้ก่อนแล้วค่อยอ่านคำให้การค่ะ',
+    'ใช้ข้อ 03 และ 05 หาแรงจูงใจของสองคนที่เหลือ จากนั้นเชื่อมแรงจูงใจที่เจอเข้ากับสถานที่กลางแจ้ง',
+    'ถอดรหัสข้อสุดท้ายแล้วเทียบน้ำหนักในแฟ้มอาวุธ ลองสมมติผู้โกหกทีละคนและตรวจว่าคำให้การที่เหลือยังเข้ากับเบาะแสทุกข้อไหม',
+  ],
+};
+
+const caseReviews: Record<string, string[]> = {
+  case_01: [
+    'ข้อ 01 และ 02 ตัดส้อมกับท่ออะลูมิเนียมออกจากออรีโอลิน เธอจึงถือเทียนไขหนัก',
+    'ข้อ 04 ชี้ว่าออบซิเดียนอยู่ในห้องฉายภาพยนตร์ เพราะแฟ้มสถานที่ระบุว่าห้องนี้มีเบาะกำมะหยี่สีแดง',
+    'ข้อ 03 ตัดห้องนอนออกจากคนถือเทียน ออรีโอลินจึงอยู่ในห้องน้ำที่ข้อ 05 ระบุว่าพบศพ',
+  ],
+  case_76: [
+    'ข้อ 01–03 และ 05 ทำให้สตีลเป็นคนที่อยากพิสูจน์ความแข็งแกร่ง จึงอยู่กลางแจ้ง ส่วนแรงจูงใจที่เหลือของแบล็กซ์ตันคือช่วยขายบทภาพยนตร์',
+    'เมื่อลองลงกลุ่มคำให้การที่เป็นจริงสามข้อ แบล็กซ์ตันเป็นผู้โกหก มาเรนโกอยู่ที่สตูดิโอกับม้วนฟิล์ม และไม้กอล์ฟอยู่ที่สวน',
+    'รหัสข้อ 08 จับคู่เมจิก พาเลซกับอาวุธน้ำหนักปานกลาง เมื่อตัดวัตถุและสถานที่ของสามคนอื่นออก คู่ที่เหลือคือแบล็กซ์ตันกับถ้วยรางวัล',
+  ],
+};
+
+type ProfileName = keyof Profiles;
+type View = CaseProgress['view'];
+type ProgressUpdate = Partial<Omit<CaseProgress, 'updatedAt'>>;
+type Feedback = 'idle' | 'wrong' | 'solved' | 'unsaved';
+type Evidence = { text: string; person?: string; testimonyIndex?: number };
+
+type GamePlayProps = {
+  levelData: LevelData;
+  initialEntry: ReturnType<typeof readCaseProgress>;
+  startView: View;
+  isSolved: boolean;
+  onSolve: (id: string) => boolean;
+  onNext?: () => void;
+  onArchive: () => void;
+};
+
+function TestimonyMark({ state, onClick }: { state: number; onClick: () => void }) {
+  return <button className="mp-button mp-button-quiet mp-testimony-mark" data-testimony={state} type="button" onClick={onClick}>{testimonyLabels[state]}</button>;
 }
 
-export function GamePlay({ levelData, setSolvedCases, solvedCases }: { levelData: LevelData, setSolvedCases: SetSolvedCases, solvedCases: string[] }) {
-  const { getCellState, toggleCell, resetGrid, undo, saveGridState, loadGridState, canUndo } = useGameLogic(levelData.categories, []);
-  const [testimonyStates, setTestimonyStates] = useState<Record<number, number>>({});
-  const [accusation, setAccusation] = useState({ suspect: '', weapon: '', location: '', motive: '' });
-  const [feedback, setFeedback] = useState<{ message: string; type: 'success' | 'error' | null }>({ message: '', type: null });
-  const [activeView, setActiveView] = useState<'clues' | 'grid'>('clues');
-  const [activeTab, setActiveTab] = useState<'suspects' | 'weapons' | 'locations' | 'motives'>('suspects');
-  const [selectedLegendCategory, setSelectedLegendCategory] = useState<Category | null>(null);
-  const [notes, setNotes] = useState<string>('');
-  const [cluesScrollY, setCluesScrollY] = useState(0);
+export function GamePlay({ levelData, initialEntry, startView, isSolved, onSolve, onNext, onArchive }: GamePlayProps) {
+  const [progress, setProgress] = useState(initialEntry.progress);
+  const latest = useRef(initialEntry.progress);
+  const [saveStatus, setSaveStatus] = useState(initialEntry.status);
+  const [view, setView] = useState<View>(startView);
+  const activeView = useRef(startView);
+  const scrollPosition = useRef(initialEntry.progress.readerScroll);
+  const scrollTarget = useRef(initialEntry.progress.readerScroll);
+  const focusDestination = useRef(false);
+  const readerTitle = useRef<HTMLHeadingElement>(null);
+  const notebookTitle = useRef<HTMLHeadingElement>(null);
+  const evidenceDetails = useRef<HTMLDetailsElement>(null);
+  const evidenceTrigger = useRef<HTMLButtonElement>(null);
+  const result = useRef<HTMLDivElement>(null);
+  const report = useRef<HTMLHeadingElement>(null);
+  const [activeTab, setActiveTab] = useState<ProfileName>('suspects');
   const [selectedProfileIndex, setSelectedProfileIndex] = useState<number | null>(null);
-  const [showExhibitB, setShowExhibitB] = useState(false);
-  const [showExhibitC, setShowExhibitC] = useState(false);
-  const [showExhibitD, setShowExhibitD] = useState(false);
-  const [showDecrypter, setShowDecrypter] = useState(false);
+  const [tool, setTool] = useState<'exhibit' | 'cipher' | null>(null);
   const [cipherInput, setCipherInput] = useState('');
-  const [exportStatus, setExportStatus] = useState<'idle' | 'success' | 'error'>('idle');
-  const [gridExportStatus, setGridExportStatus] = useState<'idle' | 'success' | 'error'>('idle');
-  const [manualCopyText, setManualCopyText] = useState('');
-  const caseNumber = parseInt(levelData.id.replace('case_', ''), 10);
-  const testimonyCount = levelData.testimonies?.length ?? 0;
-  const profileCount = Object.values(levelData.profiles ?? {}).reduce((total, items) => total + (items?.length ?? 0), 0);
-  const largestGridGroup = Math.max(...levelData.categories.map(category => category.items.length));
-  const gridShapeLabel = `${levelData.categories.length}x${largestGridGroup}`;
-  const gridChromeSize = levelData.categories.length >= 4 ? '14.75rem' : '12.75rem';
+  const [manualCopy, setManualCopy] = useState('');
+  const [copyStatus, setCopyStatus] = useState<'case' | 'grid' | null>(null);
+  const [feedback, setFeedback] = useState<Feedback>('idle');
+  const [hintCount, setHintCount] = useState(0);
+  const [evidenceFloating, setEvidenceFloating] = useState(false);
+
+  const number = caseNumber(levelData.id);
+  const title = caseTitle(levelData);
+  const level = caseLevels.find(item => item.id === levelData.difficulty);
+  const evidence: Evidence[] = [
+    ...levelData.clues.map(text => ({ text })),
+    ...(levelData.testimonies ?? []).map((item, testimonyIndex) => ({ text: item.statement, person: item.suspect, testimonyIndex })),
+  ];
+  const evidenceIndex = Math.max(0, Math.min(progress.clueIndex, evidence.length - 1));
+  const selectedEvidence = evidence[evidenceIndex];
+  const fields = accusationFields.flatMap(field => {
+    const category = levelData.categories.find(item => item.id === field.category);
+    return category ? [{ ...field, choices: category.items }] : [];
+  });
+  const profiles = levelData.profiles;
+  const profileCategories = levelData.categories.filter(category => profiles?.[category.id as ProfileName]?.length);
+  const exhibitName = ['','', 'คู่มือ Exhibit B', 'หลักฐาน Exhibit C', 'แผนผัง Exhibit D'][levelData.difficulty];
+  const hints = starterHints[levelData.id] ?? [
+    'มองหาเบาะแสที่เอ่ยถึงสองรายการตรง ๆ ก่อนค่ะ ลง ✓ เมื่อทั้งสองเป็นคู่กัน หรือลง × เมื่อเป็นคนละคู่',
+    'ถ้าเบาะแสระบุลักษณะ เช่น น้ำหนัก วัสดุ หรือตำแหน่งในร่ม เปิดแฟ้มรายละเอียดแล้วตัดรายการที่ไม่ตรงออกทีละตัว',
+    levelData.testimonies?.length
+      ? 'ลองตั้งสมมติฐานว่าผู้ต้องสงสัยคนหนึ่งโกหก แล้วตรวจว่าคำให้การของคนอื่นยังเข้ากับตารางทุกคู่ไหม'
+      : 'ลองเทียบแถวและคอลัมน์ที่เหลือช่องว่างเพียงช่องเดียว จากนั้นใช้คู่ที่ได้ไปเติมในตารางหมวดอื่น',
+  ];
+
+  const commit = useCallback((update: ProgressUpdate) => {
+    const nextUpdate = { view: activeView.current, ...update };
+    const next = { ...latest.current, ...nextUpdate };
+    latest.current = next;
+    setProgress(next);
+    const saved = writeCaseProgress(levelData.id, nextUpdate);
+    setSaveStatus(saved ? 'saved' : 'error');
+  }, [levelData.id]);
+
+  const board = useGameLogic(levelData.categories, initialEntry.progress.gridState, gridState => commit({ gridState }));
+
+  useLayoutEffect(() => {
+    window.scrollTo({ top: view === 'clues' ? scrollTarget.current : 0, behavior: 'instant' });
+    if (focusDestination.current) {
+      const heading = view === 'clues' ? readerTitle.current : notebookTitle.current;
+      heading?.focus({ preventScroll: true });
+      focusDestination.current = false;
+    }
+  }, [view]);
 
   useEffect(() => {
-    const loaded = loadGridState(levelData.id);
-    if (loaded) {
-      window.setTimeout(() => {
-        setTestimonyStates(loaded.testimonyStates);
-        setNotes(loaded.notes);
-      }, 0);
-    }
-  }, [levelData.id, loadGridState]);
+    if (view !== 'clues') return;
+    let timer: number | undefined;
 
-  useEffect(() => {
-    if (activeView === 'grid') {
-      document.body.style.overflow = 'hidden';
-      document.body.classList.add('murdle-notebook-open');
-    } else {
-      document.body.style.overflow = '';
-      document.body.classList.remove('murdle-notebook-open');
+    function saveScroll(notify: boolean) {
+      window.clearTimeout(timer);
+      const readerScroll = scrollPosition.current;
+      if (readerScroll === latest.current.readerScroll) return;
+      if (notify) commit({ readerScroll });
+      else {
+        latest.current = { ...latest.current, readerScroll };
+        writeCaseProgress(levelData.id, { readerScroll });
+      }
     }
+
+    function onScroll() {
+      scrollPosition.current = Math.max(0, Math.round(window.scrollY));
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => saveScroll(true), 320);
+    }
+
+    function onPageHide() { saveScroll(false); }
+    function onVisibility() { if (document.visibilityState === 'hidden') saveScroll(false); }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      document.body.style.overflow = '';
-      document.body.classList.remove('murdle-notebook-open');
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+      saveScroll(false);
     };
-  }, [activeView]);
+  }, [commit, levelData.id, view]);
 
-  const hasMotives = levelData.categories.some(c => c.id === 'motives');
-
-  const handleCheckAnswer = () => {
-    const correct = levelData.correct_accusation;
-    const isCorrect =
-      accusation.suspect === correct.suspect &&
-      accusation.weapon === correct.weapon &&
-      accusation.location === correct.location &&
-      (!hasMotives || accusation.motive === correct.motive);
-
-    if (isCorrect) {
-      setFeedback({ message: "ยินดีด้วย! คุณไขคดีสำเร็จแล้ว", type: 'success' });
-      if (!solvedCases.includes(levelData.id)) {
-        const newSolved = [...solvedCases, levelData.id];
-        setSolvedCases(newSolved);
-        localStorage.setItem('solvedCases', JSON.stringify(newSolved));
-      }
-    } else {
-      setFeedback({ message: "สรุปรูปคดีของคุณยังไม่ถูกต้อง ลองทบทวนเบาะแสอีกครั้งนะ", type: 'error' });
-      setTimeout(() => setFeedback({ message: '', type: null }), 3000);
+  function changeView(nextView: View) {
+    if (nextView === view) return;
+    if (view === 'clues') {
+      scrollPosition.current = Math.max(0, Math.round(window.scrollY));
+      scrollTarget.current = scrollPosition.current;
     }
-  };
+    activeView.current = nextView;
+    commit({ readerScroll: scrollPosition.current });
+    if (nextView === 'clues') setEvidenceFloating(false);
+    focusDestination.current = true;
+    setView(nextView);
+  }
 
-  const getOptions = (catId: string) => levelData.categories.find(c => c.id === catId)?.items || [];
+  function changeTestimony(index: number) {
+    const states = latest.current.testimonyStates;
+    commit({ testimonyStates: { ...states, [index]: ((states[index] ?? 0) + 1) % testimonyLabels.length } });
+  }
 
-  const exportToAI = () => {
-    const caseNumber = parseInt(levelData.id.replace('case_', ''), 10);
-    const hasMotives = levelData.categories.some(c => c.id === 'motives');
+  function changeDraft(key: keyof AccusationDraft, value: string) {
+    commit({ accusationDraft: { ...latest.current.accusationDraft, [key]: value } });
+    setFeedback('idle');
+  }
 
-    let prompt = `ฉันกำลังเล่นเกมสืบสวนตรรกะ (Logic Puzzle) ระดับความยาก Level ${levelData.difficulty}\n`;
-    prompt += `ชื่อคดี: คดีที่ ${caseNumber}\n\n`;
+  function checkAnswer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const correct = fields.every(field => progress.accusationDraft[field.key] === levelData.correct_accusation[field.key]);
+    setFeedback(correct ? onSolve(levelData.id) ? 'solved' : 'unsaved' : 'wrong');
+    requestAnimationFrame(() => result.current?.focus());
+  }
 
-    if (levelData.story_intro) {
-      prompt += `เนื้อเรื่อง: ${levelData.story_intro}\n\n`;
-    }
+  function openProfile(category: ProfileName, index: number) {
+    setActiveTab(category);
+    setSelectedProfileIndex(index);
+  }
 
-    prompt += `📌 ข้อมูลที่ต้องสืบหา:\n`;
+  function showEvidence(index: number) {
+    if (index >= 0 && index < evidence.length) commit({ clueIndex: index, view: 'grid' });
+  }
 
-    const suspects = levelData.categories.find(c => c.id === 'suspects')?.items || [];
-    if (suspects.length > 0) {
-      prompt += `${suspects.map(name => {
-        const data = dailyMasterData.suspects.find(s => s.name === name);
-        if (!data) return `- 👤 ${name}`;
-        const attrs = [];
-        if (data.height && data.height !== '-') attrs.push(`สูง: ${data.height}`);
-        if (data.hair && data.hair !== '-') attrs.push(`ผม: ${data.hair}`);
-        if (data.eye && data.eye !== '-') attrs.push(`ตา: ${data.eye}`);
-        if (data.zodiac && data.zodiac !== '-') attrs.push(`ราศี: ${data.zodiac}`);
-
-        let result = `- 👤 ${name}`;
-        if (attrs.length > 0) result += ` (${attrs.join(', ')})`;
-        if (data.lore) result += `: ${data.lore}`;
-        return result;
-      }).join('\n')}\n`;
-    }
-
-    const locations = levelData.categories.find(c => c.id === 'locations')?.items || [];
-    if (locations.length > 0) {
-      prompt += `${locations.map(name => {
-        const data = dailyMasterData.locations.find(l => l.name === name);
-        if (!data) return `- 📍 ${name}`;
-        const attrs = [];
-        if (data.type && data.type !== '-') attrs.push(`โซน: ${data.type}`);
-
-        let result = `- 📍 ${name}`;
-        if (attrs.length > 0) result += ` (${attrs.join(', ')})`;
-        if (data.lore) result += `: ${data.lore}`;
-        return result;
-      }).join('\n')}\n`;
-    }
-
-    const weapons = levelData.categories.find(c => c.id === 'weapons')?.items || [];
-    if (weapons.length > 0) {
-      prompt += `${weapons.map(name => {
-        const data = dailyMasterData.weapons.find(w => w.name === name);
-        if (!data) return `- 🔪 ${name}`;
-        const attrs = [];
-        if (data.weight && data.weight !== '-') attrs.push(`น้ำหนัก: ${data.weight}`);
-        if (data.material && data.material !== '-') attrs.push(`วัสดุ/ชนิด: ${data.material}`);
-
-        let result = `- 🔪 ${name}`;
-        if (attrs.length > 0) result += ` (${attrs.join(', ')})`;
-        if (data.lore) result += `: ${data.lore}`;
-        return result;
-      }).join('\n')}\n`;
-    }
-
-    if (hasMotives) {
-      const motives = levelData.categories.find(c => c.id === 'motives')?.items || [];
-      if (motives.length > 0) {
-        prompt += `${motives.map(name => {
-          const data = dailyMasterData.motives.find(m => m.name === name);
-          if (!data || !data.detail) return `- 💡 ${name}`;
-          return `- 💡 ${name}: ${data.detail}`;
-        }).join('\n')}\n`;
-      }
-    }
-
-    prompt += `\n📝 คำให้การและเบาะแส:\n`;
-    levelData.clues.forEach((clue, index) => {
-      prompt += `${index + 1}. ${clue}\n`;
-    });
-
-    if (levelData.testimonies && levelData.testimonies.length > 0) {
-      levelData.testimonies.forEach((t, index) => {
-        prompt += `${levelData.clues.length + index + 1}. คำให้การของ ${t.suspect}: "${t.statement}"\n`;
-      });
-    }
-
-    prompt += `\n⚠️ กฎของคดีนี้:\n`;
-    if (levelData.difficulty === 1 || levelData.difficulty === 3) {
-      prompt += `เบาะแสและคำให้การทุกอย่างเป็นความจริง 100%\n`;
-    } else if (levelData.difficulty === 2 || levelData.difficulty === 4) {
-      prompt += `มีผู้ต้องสงสัย 1 คนที่โกหกเสมอ และคนที่โกหกคือ "คนร้าย" เท่านั้น ส่วนคนบริสุทธิ์จะพูดความจริงเสมอ\n`;
-    }
-
-    prompt += `\n🤖 คำสั่งสำหรับคุณ (AI):\n`;
-    prompt += `คุณคือ "อลิซ" ผู้ช่วยนักสืบสุดร่าเริงของฉัน\n`;
-    prompt += `1. **ห้ามเฉลยคำตอบ ตัวคนร้าย หรือสรุปตารางให้ฉันเด็ดขาด!** (สำคัญมาก)\n`;
-    prompt += `2. ให้คุณอ่านข้อมูลคดีนี้เพื่อทำความเข้าใจเงียบๆ\n`;
-    prompt += `3. ทักทายฉันแบบร่าเริง แล้วถามฉันว่า "คุณพี่นักสืบสงสัยใครเป็นพิเศษไหมคะ? เรามาลองสมมติว่าคนนั้นโกหกดูไหม?"\n`;
-    prompt += `4. ช่วยฉันคิดวิเคราะห์ทีละสเตป เพื่อฝึกให้ฉันหาจุดขัดแย้งของตรรกะด้วยตัวเอง`;
-    prompt += `5. **วิธีการตีความคำใบ้ (Strict Logic Grid Rules):**
-คดีนี้คือตรรกะแบบตัดช้อยส์ 1:1 (Boolean Matrix) ห้ามจินตนาการเนื้อเรื่องเพิ่มเด็ดขาด!
-ให้ตีความตรงไปตรงมา เช่น:
-- "A รู้จักกับคนที่ใช้พลั่ว" แปลว่า A ไม่ได้ใช้พลั่ว (A ❌ พลั่ว)
-- "B สูงกว่าคนที่อยู่ในครัว" แปลว่า B ไม่ได้อยู่ในครัว (B ❌ ครัว) และคนที่อยู่ในครัวไม่ใช่คนที่สูงที่สุด
-ช่วยฉันจับคู่ หรือตัดช้อยส์ (✅/❌) ด้วยตรรกะคณิตศาสตร์เท่านั้น`;
-
-    return prompt;
-  };
-
-  const copyTextWithFallback = async (textToCopy: string) => {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(textToCopy);
+  function toggleEvidenceSheet() {
+    if (evidenceFloating) {
+      setEvidenceFloating(false);
+      evidenceTrigger.current?.focus({ preventScroll: true });
       return;
     }
+    if (evidenceDetails.current) evidenceDetails.current.open = true;
+    setEvidenceFloating(true);
+    requestAnimationFrame(() => evidenceDetails.current?.querySelector('summary')?.focus({ preventScroll: true }));
+  }
 
-    const textarea = document.createElement('textarea');
-    textarea.value = textToCopy;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const copied = document.execCommand('copy');
-    document.body.removeChild(textarea);
-
-    if (!copied) throw new Error('Clipboard fallback failed');
-  };
-
-  const handleCopyFailure = (textToCopy: string) => {
-    setManualCopyText(textToCopy);
-  };
-
-  const handleExportAI = async () => {
-    const textToCopy = exportToAI();
-    try {
-      await copyTextWithFallback(textToCopy);
-      setExportStatus('success');
-      setTimeout(() => setExportStatus('idle'), 2000);
-    } catch (err) {
-      console.error('Failed to copy text: ', err);
-      handleCopyFailure(textToCopy);
-      setExportStatus('error');
-      setTimeout(() => setExportStatus('idle'), 3000);
-    }
-  };
-
-  const exportGridStateToAI = () => {
-    if (levelData.categories.length === 0) return '';
-    const primaryCat = levelData.categories[0];
-    const otherCats = levelData.categories.slice(1);
-
-    const catEmojis: Record<string, string> = { suspects: '👤', weapons: '🔪', locations: '📍', motives: '💬' };
-
-    // Build Headers
-    const headers = [
-      `${catEmojis[primaryCat.id] || ''} ${primaryCat.name}`,
-      ...otherCats.map(c => `${catEmojis[c.id] || ''} ${c.name}`)
-    ];
-
-    let prompt = `| ${headers.join(' | ')} |\n`;
-    prompt += `|${headers.map(() => '---').join('|')}|\n`;
-
-    // Build Rows
-    primaryCat.items.forEach(primaryItem => {
-      const rowData = [primaryItem];
-      otherCats.forEach(otherCat => {
-        const cellInputs: string[] = [];
-        otherCat.items.forEach(otherItem => {
-          const state = getCellState(primaryCat, otherCat, primaryItem, otherItem);
-          if (state === 'O') cellInputs.push(`✅ ${otherItem}`);
-          else if (state === 'X') cellInputs.push(`❌ ${otherItem}`);
-          else if (state === '?') cellInputs.push(`❓ ${otherItem}`);
-        });
-        rowData.push(cellInputs.length > 0 ? cellInputs.join(', ') : '-');
+  async function copyForAssistant(kind: 'case' | 'grid') {
+    const lines: string[] = [levelData.level_name];
+    if (kind === 'case') {
+      lines.push(levelData.story_intro);
+      levelData.categories.forEach(category => {
+        const items = profiles?.[category.id as ProfileName];
+        lines.push('', category.name, ...(items?.length ? items.map(item => item.name + ' — ' + item.detail) : category.items));
       });
-      prompt += `| ${rowData.join(' | ')} |\n`;
-    });
+      lines.push('', ...evidence.map((item, index) => (index + 1) + '. ' + (item.person ? item.person + ': ' : '') + item.text));
+      if (levelData.testimonies?.length) lines.push('ในคำให้การมีเพียงคนร้ายที่โกหก ส่วนเบาะแสเชื่อถือได้');
+      lines.push('', 'ช่วยชี้เบาะแสหรือขั้นตอนถัดไปทีละขั้น โดยไม่เฉลยคนร้ายหรือสรุปคำตอบให้ฉัน');
+    } else {
+      levelData.categories.forEach((row, index) => {
+        for (const column of levelData.categories.slice(index + 1)) {
+          lines.push('', row.name + ' / ' + column.name);
+          for (const item of row.items) {
+            const marked = column.items.flatMap(other => {
+              const state = board.getCellState(row, column, item, other);
+              return state !== 'empty' && state !== 'A' ? [state + ' ' + other] : [];
+            });
+            if (marked.length) lines.push(item + ': ' + marked.join(', '));
+          }
+        }
+      });
+    }
 
-    return prompt.trim();
-  };
-
-  const handleGridExportAI = async () => {
-    const textToCopy = exportGridStateToAI();
+    const text = lines.join('\n');
     try {
-      await copyTextWithFallback(textToCopy);
-      setGridExportStatus('success');
-      setTimeout(() => setGridExportStatus('idle'), 2000);
-    } catch (err) {
-      console.error('Failed to copy grid state: ', err);
-      handleCopyFailure(textToCopy);
-      setGridExportStatus('error');
-      setTimeout(() => setGridExportStatus('idle'), 3000);
+      await navigator.clipboard.writeText(text);
+      setCopyStatus(kind);
+    } catch {
+      setManualCopy(text);
     }
-  };
+  }
 
-  const showGridView = () => {
-    if (activeView !== 'grid') {
-      setCluesScrollY(window.scrollY);
-      setActiveView('grid');
-      window.scrollTo({ top: 0, behavior: 'instant' });
-    }
-  };
-
-  const showCluesView = () => {
-    if (activeView !== 'clues') {
-      setActiveView('clues');
-      setTimeout(() => {
-        window.scrollTo({ top: cluesScrollY, behavior: 'instant' });
-      }, 10);
-    }
-  };
+  const exhibitButton = exhibitName && (
+    <button className="mp-button mp-button-quiet" type="button" onClick={() => setTool('exhibit')}>
+      <i className="fa-solid fa-book-open" aria-hidden="true" />{exhibitName}
+    </button>
+  );
 
   return (
-    <div className="murdle-case-reader relative mx-auto max-w-5xl pb-32">
-      {activeView === 'clues' && (
-        <article className="murdle-case-document">
-          <section className="murdle-case-hero mb-5 px-4 py-5 sm:px-6 sm:py-6">
-            <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-              <div className="min-w-0">
-                <div className="murdle-paper-strip murdle-mono mb-3 inline-flex px-3 py-1 text-xs font-bold uppercase tracking-widest">
-                  Case {caseNumber}
-                </div>
-                <h2 className="murdle-section-title text-2xl sm:text-3xl">{levelData.level_name}</h2>
-              </div>
-              <div className="murdle-case-meta">
-                <div className="murdle-stat-chip flex-col">
-                  <span className="text-[10px] text-murdle-muted">Level</span>
-                  <span className="text-lg">{levelData.difficulty}</span>
-                </div>
-                <div className="murdle-stat-chip flex-col">
-                  <span className="text-[10px] text-murdle-muted">Clues</span>
-                  <span className="text-lg">{levelData.clues.length}</span>
-                </div>
-                <div className="murdle-stat-chip flex-col">
-                  <span className="text-[10px] text-murdle-muted">Profiles</span>
-                  <span className="text-lg">{profileCount}</span>
-                </div>
-              </div>
-            </div>
+    <div className="mp-game">
+      <article className="mp-reader" hidden={view !== 'clues'}>
+        <header className="mp-reader-intro">
+          <p className="mp-kicker">คดี {number} <span aria-hidden="true" /> {level?.title}</p>
+          <h1 ref={readerTitle} tabIndex={-1}>{title}</h1>
+          {isSolved && <p className="mp-solved-tag"><i className="fa-solid fa-check" aria-hidden="true" /> ปิดคดีแล้ว</p>}
+          <p className="mp-story">{levelData.story_intro}</p>
+        </header>
+        <button className="mp-button mp-button-primary mp-reader-launch" type="button" onClick={() => changeView('grid')}>
+          <i className="fa-solid fa-book-open" aria-hidden="true" /> เปิดสมุดนักสืบ <i className="fa-solid fa-arrow-right mp-push" aria-hidden="true" />
+        </button>
+        {saveStatus === 'error' && <p className="mp-save-error" role="status">บันทึกไม่ได้ในเครื่องนี้ ความคืบหน้าอาจหายเมื่อปิดเกม</p>}
+
+        <section className="mp-reader-section" aria-labelledby="mp-clue-heading">
+          <div className="mp-section-heading"><h2 id="mp-clue-heading">เบาะแส</h2><small>{levelData.clues.length} ข้อ</small></div>
+          {exhibitButton}
+          <ol className="mp-clues">
+            {levelData.clues.map((clue, index) => (
+              <li key={index}><span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span><p>{clue}</p></li>
+            ))}
+          </ol>
+        </section>
+
+        {!!levelData.testimonies?.length && (
+          <section className="mp-reader-section" aria-labelledby="mp-testimony-heading">
+            <div className="mp-section-heading"><h2 id="mp-testimony-heading">คำให้การ</h2><small>{levelData.testimonies.length} คน</small></div>
+            <ul className="mp-testimony-list">
+              {levelData.testimonies.map((item, index) => (
+                <li key={index}>
+                  <span>{item.suspect}</span><TestimonyMark state={progress.testimonyStates[index] ?? 0} onClick={() => changeTestimony(index)} />
+                  <blockquote>{item.statement}</blockquote>
+                </li>
+              ))}
+            </ul>
           </section>
+        )}
 
-          <section className="murdle-story-brief case-reader-section mb-5 text-base font-bold leading-relaxed sm:text-lg">
-            <div className="murdle-paper-strip murdle-mono mb-3 inline-flex px-3 py-1 text-[10px] font-bold uppercase tracking-widest">
-              Story Brief
-            </div>
-            <p>{levelData.story_intro}</p>
-          </section>
-
-          {/* แฟ้มประวัติ Profiles (Tabbed View) */}
-          {levelData.profiles && (
-            <section className="case-reader-section mb-5">
-              <div className="mb-5 flex flex-col gap-3 border-b-[3px] border-black pb-4 sm:flex-row sm:items-center sm:justify-between">
-                <h3 className="text-lg font-bold flex items-center gap-2 text-black"><i className="fa-solid fa-address-card" aria-hidden="true"></i> แฟ้มบุคคลและวัตถุ</h3>
-                <span className="murdle-stat-chip self-start !min-h-9 !px-2 !py-1 text-[10px] sm:self-auto">
-                  {profileCount} records
-                </span>
+        {!!profileCategories.length && (
+          <details className="mp-disclosure mp-profile-disclosure">
+            <summary><i className="fa-solid fa-address-card" aria-hidden="true" /> แฟ้มบุคคลและวัตถุ <i className="fa-solid fa-chevron-down mp-push" aria-hidden="true" /></summary>
+            <div className="mp-disclosure-body">
+              <div className="mp-filters mp-profile-tabs" role="group" aria-label="หมวดหมู่แฟ้ม">
+                {profileCategories.map(category =>
+                  <button className="mp-button mp-button-quiet" type="button" key={category.id} aria-pressed={activeTab === category.id} onClick={() => setActiveTab(category.id as ProfileName)}>{category.name}</button>,
+                )}
               </div>
-
-              {/* Tabs Row */}
-              <div className="mb-6 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-                {(['suspects', 'weapons', 'locations', 'motives'] as const).map(tabKey => {
-                  if (getProfileItems(levelData.profiles, tabKey).length === 0) return null;
-                  const isActive = activeTab === tabKey;
-                  const label = tabKey === 'suspects' ? 'ผู้ต้องสงสัย' : tabKey === 'weapons' ? 'อาวุธ' : tabKey === 'locations' ? 'สถานที่' : 'แรงจูงใจ';
-
-                  return (
-                    <button
-                      key={tabKey}
-                      onClick={() => setActiveTab(tabKey)}
-                      className={`murdle-tab flex items-center gap-2 tracking-wider
-                        ${isActive ? 'murdle-tab-active' : ''}
-                      `}
-                    >
-                      <i aria-hidden="true" className={`${getIconClass(tabKey)} text-base sm:text-2xl leading-none inline-block [text-shadow:2px_2px_0_#000]`} style={{ color: getIconColor(0, String(levelData.id), tabKey) }}></i> {label}
+              <ul className="mp-profiles">
+                {(profiles?.[activeTab] ?? []).map((item, index) => (
+                  <li key={item.name}>
+                    <button className="mp-button mp-button-quiet mp-profile" type="button" onClick={() => openProfile(activeTab, index)}>
+                      <i className={getIconClass(activeTab, item.name)} aria-hidden="true" />
+                      <span>{extractEmojiAndText(item.name).text}</span>
+                      <i className="fa-solid fa-chevron-right mp-push" aria-hidden="true" />
                     </button>
-                  );
-                })}
-              </div>
-
-              {/* Active Tab Content (Mini-Tiles) */}
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
-                {getProfileItems(levelData.profiles, activeTab).map((item, index) => {
-                  const catData = levelData.categories.find(c => c.id === activeTab);
-                  const trueIndex = catData ? catData.items.findIndex(i => i.replace(/\s*\(.*?\)\s*/g, '').trim() === item.name.replace(/\s*\(.*?\)\s*/g, '').trim()) : index;
-                  const finalIndex = trueIndex >= 0 ? trueIndex : index;
-
-                  return (
-                    <button
-                      key={item.name}
-                      onClick={() => setSelectedProfileIndex(index)}
-                      className="murdle-card-compact murdle-case-tile flex aspect-square flex-col items-center justify-center !p-3"
-                    >
-                      <div className="mb-2">
-                        <i aria-hidden="true" className={`${getIconClass(activeTab, item.name)} text-3xl sm:text-4xl leading-none inline-block [text-shadow:2px_2px_0_#000]`} style={{ color: getIconColor(finalIndex, String(levelData.id), activeTab) }}></i>
-                      </div>
-                      <div className="font-bold text-black text-xs text-center break-words w-full">
-                        {extractEmojiAndText(item.name).text}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Pop-up Modal Profile */}
-          {selectedProfileIndex !== null && levelData.profiles && (
-            <ProfileModal
-              levelDataId={String(levelData.id)}
-              profiles={levelData.profiles}
-              activeTab={activeTab}
-              selectedProfileIndex={selectedProfileIndex}
-              setSelectedProfileIndex={setSelectedProfileIndex}
-              categories={levelData.categories}
-            />
-          )}
-
-          {/* Clues & Testimonies */}
-          <div className="case-reader-flow mb-8">
-            <section className="case-reader-section">
-              <div className="mb-5 flex flex-col gap-3 border-b-[3px] border-black pb-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h3 className="text-xl font-bold flex items-center gap-2 text-black"><i className="fa-solid fa-magnifying-glass" aria-hidden="true"></i> เบาะแส</h3>
-                  <p className="murdle-mono mt-1 text-[10px] font-bold uppercase tracking-widest text-murdle-muted">{levelData.clues.length} clues on file</p>
-                </div>
-                {levelData.difficulty === 2 && (
-                  <button onClick={() => setShowExhibitB(true)} className="murdle-button-primary !px-3 !py-1 !min-h-11 text-sm flex items-center gap-1">
-                    <i className="fa-solid fa-book-open" aria-hidden="true"></i> คู่มือ Exhibit B
-                  </button>
-                )}
-                {levelData.difficulty === 3 && (
-                  <button onClick={() => setShowExhibitC(true)} className="murdle-button-primary !px-3 !py-1 !min-h-11 text-sm flex items-center gap-1">
-                    <i className="fa-solid fa-book-open" aria-hidden="true"></i> คู่มือ Exhibit C
-                  </button>
-                )}
-                {levelData.difficulty === 4 && (
-                  <button onClick={() => setShowExhibitD(true)} className="murdle-button-primary !px-3 !py-1 !min-h-11 text-sm flex items-center gap-1">
-                    <i className="fa-solid fa-map" aria-hidden="true"></i> แผนผัง Exhibit D
-                  </button>
-                )}
-              </div>
-              <ul className="space-y-3">
-                {levelData.clues.map((clue, idx) => {
-                  return (
-                    <li key={idx} className="murdle-clue-item text-black">
-                      <span className="murdle-clue-number">{idx + 1}</span>
-                      <span className="leading-relaxed font-bold">{clue}</span>
-                    </li>
-                  );
-                })}
+                  </li>
+                ))}
               </ul>
-            </section>
-
-            {levelData.testimonies && levelData.testimonies.length > 0 && (
-              <section className="case-reader-section">
-                <div className="mb-5 flex items-center justify-between gap-3 border-b-[3px] border-black pb-4">
-                  <h3 className="text-xl font-bold text-murdle-accent flex items-center gap-2"><i className="fa-solid fa-comments" aria-hidden="true"></i> คำให้การ</h3>
-                  <span className="murdle-stat-chip !min-h-9 !px-2 !py-1 text-[10px]">{testimonyCount} logs</span>
-                </div>
-                <ul className="space-y-4">
-                  {levelData.testimonies.map((t, idx) => {
-                    const state = testimonyStates[idx] || 0;
-                    return (
-                      <li key={idx} className="murdle-panel flex flex-col gap-3">
-                        <div className="flex justify-between items-center border-b-[2px] border-black pb-2">
-                          <span className="font-bold text-black">{t.suspect}</span>
-                          <button
-                            onClick={() => setTestimonyStates({...testimonyStates, [idx]: (state + 1) % 3})}
-                            className={`text-[10px] px-3 py-1 font-bold border-[2px] border-black uppercase tracking-widest ${
-                              state === 1 ? 'murdle-status-success shadow-[2px_2px_0_#1DACD6]' :
-                              state === 2 ? 'bg-murdle-accent text-white shadow-[2px_2px_0_#1DACD6]' :
-                              'bg-white text-black'
-                            }`}
-                          >
-                            {state === 1 ? '✓ พูดจริง' : state === 2 ? '✗ โกหก' : 'สถานะ ?'}
-                          </button>
-                        </div>
-                        <p className="text-black italic font-bold leading-relaxed">&quot;{t.statement}&quot;</p>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            )}
-
-          </div>
-
-          {/* Final Accusation */}
-          <section className="case-reader-section murdle-accusation-sheet">
-            <div className="mb-6 flex flex-col gap-3 border-b-[3px] border-black pb-4 sm:flex-row sm:items-center sm:justify-between">
-              <h3 className="text-2xl font-bold text-murdle-accent"><i className="fa-solid fa-scale-balanced" aria-hidden="true"></i> สรุปรูปคดี</h3>
-              <span className="murdle-stat-chip self-start !min-h-9 !px-2 !py-1 text-[10px] sm:self-auto">Final report</span>
             </div>
-            <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="flex flex-col gap-2">
-                <label htmlFor="accuse-suspect" className="murdle-mono text-[10px] uppercase font-bold text-black tracking-widest bg-white border-2 border-black px-2 self-start">คนร้าย</label>
-                <select id="accuse-suspect" className="murdle-input !min-h-11 !py-2 text-sm" value={accusation.suspect} onChange={e => setAccusation({...accusation, suspect: e.target.value})}>
-                  <option value="">- เลือกผู้ต้องสงสัย -</option>
-                  {getOptions('suspects').map(i => <option key={i} value={i}>{i}</option>)}
-                </select>
-              </div>
+          </details>
+        )}
 
-              <div className="flex flex-col gap-2">
-                <label htmlFor="accuse-weapon" className="murdle-mono text-[10px] uppercase font-bold text-black tracking-widest bg-white border-2 border-black px-2 self-start">อาวุธ</label>
-                <select id="accuse-weapon" className="murdle-input !min-h-11 !py-2 text-sm" value={accusation.weapon} onChange={e => setAccusation({...accusation, weapon: e.target.value})}>
-                  <option value="">- เลือกอาวุธ -</option>
-                  {getOptions('weapons').map(i => <option key={i} value={i}>{i}</option>)}
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <label htmlFor="accuse-location" className="murdle-mono text-[10px] uppercase font-bold text-black tracking-widest bg-white border-2 border-black px-2 self-start">สถานที่</label>
-                <select id="accuse-location" className="murdle-input !min-h-11 !py-2 text-sm" value={accusation.location} onChange={e => setAccusation({...accusation, location: e.target.value})}>
-                  <option value="">- เลือกสถานที่ -</option>
-                  {getOptions('locations').map(i => <option key={i} value={i}>{i}</option>)}
-                </select>
-              </div>
-
-              {hasMotives && (
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="accuse-motive" className="murdle-mono text-[10px] uppercase font-bold text-black tracking-widest bg-white border-2 border-black px-2 self-start">แรงจูงใจ</label>
-                  <select id="accuse-motive" className="murdle-input !min-h-11 !py-2 text-sm" value={accusation.motive} onChange={e => setAccusation({...accusation, motive: e.target.value})}>
-                    <option value="">- เลือกแรงจูงใจ -</option>
-                    {getOptions('motives').map(i => <option key={i} value={i}>{i}</option>)}
+        <section className="mp-report mp-panel" aria-labelledby="mp-report-title">
+          <h2 ref={report} id="mp-report-title" tabIndex={-1}>สรุปรูปคดี</h2>
+          <form onSubmit={checkAnswer}>
+            <div className="mp-report-fields">
+              {fields.map(field => (
+                <label key={field.key}>{field.label}
+                  <select required value={field.choices.includes(progress.accusationDraft[field.key]) ? progress.accusationDraft[field.key] : ''} onChange={event => changeDraft(field.key, event.target.value)}>
+                    <option value="">เลือก{field.label}</option>
+                    {field.choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
                   </select>
-                </div>
-              )}
-            </div>
-
-            <button onClick={handleCheckAnswer} className="murdle-button-primary w-full px-12 py-5 text-xl uppercase tracking-widest">
-              ตรวจคำตอบ
-            </button>
-
-            {feedback.type && (
-              <div className={`mt-6 w-full px-6 py-4 font-bold text-center text-lg shadow-[4px_4px_0_#1DACD6] border-[3px] border-black ${feedback.type === 'success' ? 'murdle-status-success' : 'murdle-status-error'}`}>
-                {feedback.message}
-              </div>
-            )}
-
-            {/* AI Export Button */}
-            <div className="mt-8 mb-4 w-full">
-              <button
-                onClick={handleExportAI}
-                className={`murdle-button-primary w-full text-xl uppercase tracking-widest ${
-                  exportStatus === 'success'
-                    ? 'murdle-status-success'
-                    : exportStatus === 'error'
-                      ? 'murdle-status-error'
-                      : 'bg-murdle-teal text-black hover:bg-murdle-shadow'
-                }`}
-              >
-                {exportStatus === 'success'
-                  ? 'คัดลอกสำเร็จ'
-                  : exportStatus === 'error'
-                    ? 'คัดลอกไม่สำเร็จ'
-                    : 'ปรึกษาผู้ช่วยอลิซ'}
-              </button>
-            </div>
-          </section>
-
-          <button
-            type="button"
-            onClick={showGridView}
-            className="detective-notebook-launch"
-            aria-label="เปิดสมุดนักสืบ"
-            title="เปิดสมุดนักสืบ"
-          >
-            <span className="detective-notebook-launch-icon">
-              <i className="fa-sharp fa-solid fa-book-open" aria-hidden="true"></i>
-            </span>
-          </button>
-        </article>
-      )}
-
-      {activeView === 'grid' && (
-        <aside className="detective-notebook" role="dialog" aria-modal="true" aria-labelledby="detective-notebook-title">
-          <header className="detective-notebook-header">
-            <button type="button" onClick={showCluesView} className="detective-notebook-back" aria-label="กลับไปอ่านคดี">
-              <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
-              <span>กลับไปอ่านคดี</span>
-            </button>
-            <div className="detective-notebook-title-wrap">
-              <span>คดี {caseNumber} · {gridShapeLabel}</span>
-              <h2 id="detective-notebook-title">สมุดนักสืบ</h2>
-            </div>
-            <div className="detective-notebook-actions">
-              <button type="button" onClick={() => setShowDecrypter(true)} aria-label="เปิดเครื่องมือคำใบ้และถอดรหัส"><i className="fa-solid fa-lightbulb" aria-hidden="true"></i><span>เครื่องมือ</span></button>
-              <button type="button" onClick={undo} disabled={!canUndo} aria-label="ย้อนกลับการแก้ไขล่าสุด"><i className="fa-solid fa-rotate-left" aria-hidden="true"></i><span>ย้อนกลับ</span></button>
-              <button type="button" onClick={() => saveGridState(testimonyStates, notes, levelData.id)} aria-label="บันทึกสมุดนักสืบ"><i className="fa-solid fa-floppy-disk" aria-hidden="true"></i><span>บันทึก</span></button>
-              <button type="button" onClick={resetGrid} aria-label="ล้างตารางตรรกะ"><i className="fa-solid fa-eraser" aria-hidden="true"></i><span>ล้าง</span></button>
-            </div>
-          </header>
-
-          <div className="detective-notebook-body" style={{ '--grid-vertical-chrome': gridChromeSize } as React.CSSProperties}>
-            <nav className="detective-notebook-categories" aria-label="เปิดรายละเอียดหมวดหมู่">
-              {levelData.categories.map(cat => {
-                const catIcons: Record<string, string> = { suspects: 'fa-user-secret', weapons: 'fa-gavel', locations: 'fa-location-dot', motives: 'fa-comment-dots' };
-                const icon = catIcons[cat.id] || 'fa-circle-question';
-                return (
-                  <button key={cat.id} type="button" onClick={() => setSelectedLegendCategory(cat)}>
-                    <i className={`fa-solid ${icon}`} aria-hidden="true"></i>
-                    <span>{cat.name}</span>
-                  </button>
-                );
-              })}
-            </nav>
-
-            <section className="detective-notebook-grid" aria-label="ตารางตรรกะ">
-              <LogicGrid categories={levelData.categories} getCellState={getCellState} toggleCell={toggleCell} seedString={String(levelData.id)} />
-            </section>
-
-            <details className="detective-notebook-notes">
-              <summary><i className="fa-solid fa-note-sticky" aria-hidden="true"></i> โน้ตคดี <span>แตะเพื่อเปิด</span></summary>
-              <textarea
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                onBlur={() => saveGridState(testimonyStates, notes, levelData.id)}
-                placeholder="จดสมมติฐาน จุดขัดแย้ง หรือคู่ที่ตัดออกแล้ว..."
-                aria-label="สมุดโน้ตสำหรับคดีนี้"
-              />
-            </details>
-
-            <button type="button" onClick={handleGridExportAI} className={`detective-notebook-export ${gridExportStatus === 'success' ? 'murdle-status-success' : gridExportStatus === 'error' ? 'murdle-status-error' : ''}`}>
-              <i className="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>
-              {gridExportStatus === 'success' ? 'คัดลอกแล้ว' : gridExportStatus === 'error' ? 'ลองอีกครั้ง' : 'คัดลอกข้อมูลให้ผู้ช่วยอลิซ'}
-            </button>
-          </div>
-        </aside>
-      )}
-
-      {/* Exhibit B Modal */}
-      {showExhibitB && <ExhibitB onClose={() => setShowExhibitB(false)} />}
-
-      {/* Exhibit C Modal (Image View) */}
-      {showExhibitC && <ExhibitC onClose={() => setShowExhibitC(false)} />}
-
-      {/* Exhibit D Modal */}
-      {showExhibitD && <ExhibitD onClose={() => setShowExhibitD(false)} />}
-
-      {/* Decrypter Modal */}
-      {showDecrypter && <Decrypter onClose={() => setShowDecrypter(false)} cipherInput={cipherInput} setCipherInput={setCipherInput} />}
-
-
-      {/* Manual Clipboard Fallback Modal */}
-      {manualCopyText && (
-        <div className="fixed inset-0 bg-black/80 z-[110] flex items-center justify-center p-4" onClick={() => setManualCopyText('')}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="manual-copy-title"
-            className="murdle-modal p-6 max-w-lg w-full"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 id="manual-copy-title" className="text-xl font-bold text-black mb-3 border-b-[4px] border-black pb-2">คัดลอกด้วยตนเอง</h3>
-            <p className="text-sm font-bold mb-3">เบราว์เซอร์ไม่อนุญาตให้คัดลอกอัตโนมัติ กรุณาเลือกข้อความด้านล่างแล้วคัดลอกเอง</p>
-            <textarea
-              className="murdle-input h-56 text-sm"
-              value={manualCopyText}
-              readOnly
-              onFocus={(e) => e.currentTarget.select()}
-              aria-label="ข้อความสำหรับคัดลอกด้วยตนเอง"
-            />
-            <button
-              onClick={() => setManualCopyText('')}
-              className="murdle-button-primary mt-4 w-full text-lg uppercase tracking-widest"
-            >
-              ปิด
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Smart Legend Modal */}
-      {selectedLegendCategory && (
-        <div className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-4" onClick={() => setSelectedLegendCategory(null)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="legend-modal-title"
-            className="murdle-modal p-6 max-w-sm w-full relative max-h-[80vh] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              onClick={() => setSelectedLegendCategory(null)}
-              aria-label="ปิดคำอธิบายสัญลักษณ์"
-              className="absolute top-2 right-2 p-2 text-2xl font-bold hover:text-murdle-accent transition-colors"
-            >
-              <i className="fa-solid fa-xmark" aria-hidden="true"></i>
-            </button>
-            <h3 id="legend-modal-title" className="murdle-section-title text-black mb-4 border-b-[4px] border-black pb-2 uppercase tracking-widest text-center">
-              {selectedLegendCategory.name}
-            </h3>
-            <div className="overflow-y-auto pr-2 flex flex-col gap-3 custom-scrollbar">
-              {selectedLegendCategory.items.map((item, idx) => (
-                <div key={idx} className="murdle-card-compact !border-[2px] !p-3 flex items-center gap-3">
-                  <i
-                    className={`${getIconClass(selectedLegendCategory.id, item)} text-2xl [text-shadow:2px_2px_0_#000] max-md:[text-shadow:none]`}
-                    style={{ color: getIconColor(idx, String(levelData.id), selectedLegendCategory.id) }}
-                  ></i>
-                  <span className="font-bold text-sm">{item}</span>
-                </div>
+                </label>
               ))}
             </div>
+            <button className="mp-button mp-button-primary" type="submit">ตรวจคำตอบ</button>
+          </form>
+
+          {feedback !== 'idle' && (
+            <div ref={result} tabIndex={-1} className={'mp-result ' + (feedback === 'wrong' ? 'mp-result-wrong' : 'mp-result-solved')} role="status">
+              {feedback === 'wrong' ? (
+                <>
+                  <strong>ข้อสรุปยังไม่ตรงกับหลักฐาน</strong>
+                  <p>ลองทบทวนเบาะแสอีกครั้ง คำตอบที่เลือกไว้ยังอยู่ครบค่ะ</p>
+                  <button className="mp-button mp-button-quiet" type="button" onClick={() => changeView('grid')}>กลับไปดูสมุด</button>
+                </>
+              ) : (
+                <>
+                  <div className="mp-seal"><i className="fa-solid fa-check" aria-hidden="true" /> ปิดคดีแล้ว</div>
+                  <h3>{title}</h3>
+                  {feedback === 'unsaved' && <p>คำตอบถูกต้อง แต่เครื่องนี้บันทึกการปิดคดีไม่สำเร็จ</p>}
+                  <dl className="mp-result-answer">
+                    {fields.map(field => <div key={field.key}><dt>{field.label}</dt><dd>{levelData.correct_accusation[field.key]}</dd></div>)}
+                  </dl>
+                  {!!caseReviews[levelData.id]?.length && (
+                    <details className="mp-disclosure">
+                      <summary>ทบทวนเหตุผล <i className="fa-solid fa-chevron-down mp-push" aria-hidden="true" /></summary>
+                      <ol className="mp-review-list">{caseReviews[levelData.id].map(step => <li key={step}>{step}</li>)}</ol>
+                    </details>
+                  )}
+                  <div className="mp-result-actions">
+                    {onNext && <button className="mp-button mp-button-primary" type="button" onClick={onNext}>เปิดคดีถัดไป <i className="fa-solid fa-arrow-right" aria-hidden="true" /></button>}
+                    <button className="mp-button mp-button-quiet" type="button" onClick={onArchive}>กลับแฟ้มคดี</button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </section>
+
+        <div className="mp-reader-dock">
+          <button className="mp-button mp-button-quiet" type="button" onClick={() => {
+            report.current?.scrollIntoView({ block: 'start' });
+            report.current?.focus({ preventScroll: true });
+          }}><i className="fa-solid fa-clipboard-check" aria-hidden="true" /> สรุปคดี</button>
+          <button className="mp-button mp-button-primary" type="button" onClick={() => changeView('grid')}><i className="fa-solid fa-book-open" aria-hidden="true" /> สมุดนักสืบ</button>
+        </div>
+      </article>
+
+      <section className="mp-notebook" hidden={view !== 'grid'} aria-labelledby="mp-notebook-title">
+        <div className="mp-notebook-top">
+          <div>
+            <p className="mp-kicker">คดี {number}</p>
+            <h1 id="mp-notebook-title" ref={notebookTitle} tabIndex={-1}>สมุดนักสืบ</h1>
+          </div>
+          <div className="mp-notebook-actions">
+            {selectedEvidence && <button type="button" className="mp-button mp-button-quiet mp-evidence-trigger" ref={evidenceTrigger} aria-expanded={evidenceFloating} aria-controls="mp-notebook-evidence" onClick={toggleEvidenceSheet}><i className="fa-solid fa-list" aria-hidden="true" /> เบาะแส</button>}
+            <button className="mp-icon-button" type="button" disabled={!board.canUndo} aria-label="ย้อนการลงเครื่องหมาย" onClick={board.undo}>
+              <i className="fa-solid fa-rotate-left" aria-hidden="true" />
+            </button>
           </div>
         </div>
-      )}
+        <div className="mp-notebook-bar">
+          <button className="mp-button mp-button-text" type="button" onClick={() => changeView('clues')}><i className="fa-solid fa-arrow-left" aria-hidden="true" /> กลับไปอ่านคดี</button>
+          <small className={saveStatus === 'error' ? 'mp-save-error' : ''} role="status">
+            {saveStatus === 'saved' ? 'บันทึกแล้ว' : saveStatus === 'error' ? 'บันทึกไม่ได้ในเครื่องนี้' : ''}
+          </small>
+        </div>
+        <div className="mp-notebook-workspace">
+          <LogicGrid categories={levelData.categories} getCellState={board.getCellState} markCell={board.markCell} />
+          <aside className="mp-notebook-side" aria-label="เบาะแสและเครื่องมือ">
+            {selectedEvidence && (
+              <div id="mp-notebook-evidence" className={evidenceFloating ? 'mp-evidence-sheet mp-evidence-floating' : 'mp-evidence-sheet'} onKeyDown={event => {
+                if (event.key === 'Escape' && evidenceFloating) toggleEvidenceSheet();
+              }}>
+                <details className="mp-disclosure" ref={evidenceDetails} open>
+                  <summary><i className="fa-solid fa-list" aria-hidden="true" /> เบาะแสข้างตาราง <i className="fa-solid fa-chevron-down mp-push" aria-hidden="true" /></summary>
+                  <div className="mp-disclosure-body">
+                    <div className="mp-clue-pager">
+                      <button className="mp-icon-button" type="button" aria-label="หลักฐานก่อนหน้า" disabled={evidenceIndex === 0} onClick={() => showEvidence(evidenceIndex - 1)}><i className="fa-solid fa-chevron-left" aria-hidden="true" /></button>
+                      <span>{selectedEvidence.person ? 'คำให้การ' : 'เบาะแส'} {evidenceIndex + 1} จาก {evidence.length}</span>
+                      <button className="mp-icon-button" type="button" aria-label="หลักฐานถัดไป" disabled={evidenceIndex === evidence.length - 1} onClick={() => showEvidence(evidenceIndex + 1)}><i className="fa-solid fa-chevron-right" aria-hidden="true" /></button>
+                    </div>
+                    <div className="mp-evidence-copy" aria-live="polite">
+                      {selectedEvidence.person && <strong>{selectedEvidence.person}</strong>}
+                      <p>{selectedEvidence.text}</p>
+                    </div>
+                    {selectedEvidence.testimonyIndex !== undefined && (
+                      <TestimonyMark state={progress.testimonyStates[selectedEvidence.testimonyIndex] ?? 0} onClick={() => {
+                        if (selectedEvidence.testimonyIndex !== undefined) changeTestimony(selectedEvidence.testimonyIndex);
+                      }} />
+                    )}
+                  </div>
+                </details>
+                {evidenceFloating && <button type="button" className="mp-icon-button mp-evidence-close" aria-label="ปิดแถบเบาะแส" onClick={toggleEvidenceSheet}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>}
+              </div>
+            )}
 
+            <details className="mp-disclosure">
+              <summary><i className="fa-solid fa-lightbulb" aria-hidden="true" /> คำใบ้จากอลิซ <i className="fa-solid fa-chevron-down mp-push" aria-hidden="true" /></summary>
+              <div className="mp-disclosure-body mp-hints">
+                {hintCount > 0 && <ol aria-live="polite">{hints.slice(0, hintCount).map(hint => <li key={hint}>{hint}</li>)}</ol>}
+                <button className="mp-button mp-button-quiet" type="button" disabled={hintCount === hints.length} onClick={() => setHintCount(hintCount + 1)}>{hintCount === 0 ? 'ขอคำใบ้' : hintCount === hints.length ? 'อ่านคำใบ้ครบแล้ว' : 'ดูคำใบ้ถัดไป'}</button>
+              </div>
+            </details>
+
+            <details className="mp-disclosure">
+              <summary><i className="fa-solid fa-note-sticky" aria-hidden="true" /> โน้ตคดี <i className="fa-solid fa-chevron-down mp-push" aria-hidden="true" /></summary>
+              <div className="mp-disclosure-body">
+                <textarea rows={4} aria-label="โน้ตคดี" placeholder="จดสมมติฐานหรือคู่ที่อยากกลับมาตรวจ…" value={progress.notes} onChange={event => commit({ notes: event.target.value })} />
+              </div>
+            </details>
+
+            <details className="mp-disclosure">
+              <summary><i className="fa-solid fa-toolbox" aria-hidden="true" /> เครื่องมือและแฟ้ม <i className="fa-solid fa-chevron-down mp-push" aria-hidden="true" /></summary>
+              <div className="mp-disclosure-body mp-tools">
+                <button className="mp-button mp-button-quiet" type="button" onClick={() => setTool('cipher')}>ถอดรหัส</button>
+                {exhibitButton}
+                {profileCategories.map(category => <button className="mp-button mp-button-quiet" key={category.id} type="button" onClick={() => openProfile(category.id as ProfileName, 0)}>{category.name}</button>)}
+                <button className="mp-button mp-button-quiet" type="button" onClick={() => copyForAssistant('case')}>{copyStatus === 'case' ? 'คัดลอกคดีแล้ว' : 'คัดลอกข้อมูลคดี'}</button>
+                <button className="mp-button mp-button-quiet" type="button" onClick={() => copyForAssistant('grid')}>{copyStatus === 'grid' ? 'คัดลอกตารางแล้ว' : 'คัดลอกตาราง'}</button>
+                <button className="mp-button mp-button-quiet" type="button" disabled={!board.hasMarks} onClick={board.resetGrid}>ล้างตาราง</button>
+              </div>
+            </details>
+          </aside>
+        </div>
+      </section>
+
+      {selectedProfileIndex !== null && profiles && (
+        <ProfileModal profiles={profiles} activeTab={activeTab} selectedProfileIndex={selectedProfileIndex} setSelectedProfileIndex={setSelectedProfileIndex} />
+      )}
+      {tool === 'exhibit' && levelData.difficulty === 2 && <ExhibitB onClose={() => setTool(null)} />}
+      {tool === 'exhibit' && levelData.difficulty === 3 && <ExhibitC onClose={() => setTool(null)} />}
+      {tool === 'exhibit' && levelData.difficulty === 4 && <ExhibitD onClose={() => setTool(null)} />}
+      {tool === 'cipher' && <Decrypter onClose={() => setTool(null)} cipherInput={cipherInput} setCipherInput={setCipherInput} />}
+
+      {manualCopy && (
+        <CaseDialog title="คัดลอกด้วยตนเอง" onClose={() => setManualCopy('')}>
+          <textarea aria-label="ข้อความสำหรับคัดลอก" rows={8} value={manualCopy} readOnly onFocus={event => event.currentTarget.select()} />
+        </CaseDialog>
+      )}
     </div>
   );
 }
