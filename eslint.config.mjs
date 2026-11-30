@@ -14,6 +14,9 @@ const eslintConfig = defineConfig([
     "sampleweb/**",
     "scripts/**",
     "next-env.d.ts",
+    "public/sw.js",
+    "public/swe-worker-*.js",
+    "public/workbox-*.js",
   ]),
 ]);
 

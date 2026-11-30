@@ -57,7 +57,8 @@ type Evidence = { text: string; person?: string; testimonyIndex?: number };
 type GamePlayProps = {
   levelData: LevelData;
   initialEntry: ReturnType<typeof readCaseProgress>;
-  startView: View;
+  view: View;
+  onViewChange: (view: View) => void;
   isSolved: boolean;
   onSolve: (id: string) => boolean;
   onNext?: () => void;
@@ -68,15 +69,12 @@ function TestimonyMark({ state, onClick }: { state: number; onClick: () => void 
   return <button className="mp-button mp-button-quiet mp-testimony-mark" data-testimony={state} type="button" onClick={onClick}>{testimonyLabels[state]}</button>;
 }
 
-export function GamePlay({ levelData, initialEntry, startView, isSolved, onSolve, onNext, onArchive }: GamePlayProps) {
+export function GamePlay({ levelData, initialEntry, view, onViewChange, isSolved, onSolve, onNext, onArchive }: GamePlayProps) {
   const [progress, setProgress] = useState(initialEntry.progress);
   const latest = useRef(initialEntry.progress);
   const [saveStatus, setSaveStatus] = useState(initialEntry.status);
-  const [view, setView] = useState<View>(startView);
-  const activeView = useRef(startView);
+  const activeView = useRef(view);
   const scrollPosition = useRef(initialEntry.progress.readerScroll);
-  const scrollTarget = useRef(initialEntry.progress.readerScroll);
-  const focusDestination = useRef(false);
   const readerTitle = useRef<HTMLHeadingElement>(null);
   const notebookTitle = useRef<HTMLHeadingElement>(null);
   const evidenceDetails = useRef<HTMLDetailsElement>(null);
@@ -129,13 +127,22 @@ export function GamePlay({ levelData, initialEntry, startView, isSolved, onSolve
   const board = useGameLogic(levelData.categories, initialEntry.progress.gridState, gridState => commit({ gridState }));
 
   useLayoutEffect(() => {
-    window.scrollTo({ top: view === 'clues' ? scrollTarget.current : 0, behavior: 'instant' });
-    if (focusDestination.current) {
-      const heading = view === 'clues' ? readerTitle.current : notebookTitle.current;
-      heading?.focus({ preventScroll: true });
-      focusDestination.current = false;
-    }
-  }, [view]);
+    const viewChanged = activeView.current !== view;
+    activeView.current = view;
+    window.scrollTo({ top: view === 'clues' ? scrollPosition.current : 0, behavior: 'instant' });
+    if (!viewChanged) return;
+
+    const heading = view === 'clues' ? readerTitle.current : notebookTitle.current;
+    heading?.focus({ preventScroll: true });
+    const update = { view, readerScroll: scrollPosition.current };
+    latest.current = { ...latest.current, ...update };
+    const saved = writeCaseProgress(levelData.id, update);
+    const timer = window.setTimeout(() => {
+      setSaveStatus(saved ? 'saved' : 'error');
+      if (view === 'clues') setEvidenceFloating(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [levelData.id, view]);
 
   useEffect(() => {
     if (view !== 'clues') return;
@@ -153,6 +160,7 @@ export function GamePlay({ levelData, initialEntry, startView, isSolved, onSolve
     }
 
     function onScroll() {
+      if (activeView.current !== 'clues') return;
       scrollPosition.current = Math.max(0, Math.round(window.scrollY));
       window.clearTimeout(timer);
       timer = window.setTimeout(() => saveScroll(true), 320);
@@ -175,13 +183,8 @@ export function GamePlay({ levelData, initialEntry, startView, isSolved, onSolve
     if (nextView === view) return;
     if (view === 'clues') {
       scrollPosition.current = Math.max(0, Math.round(window.scrollY));
-      scrollTarget.current = scrollPosition.current;
     }
-    activeView.current = nextView;
-    commit({ readerScroll: scrollPosition.current });
-    if (nextView === 'clues') setEvidenceFloating(false);
-    focusDestination.current = true;
-    setView(nextView);
+    onViewChange(nextView);
   }
 
   function changeTestimony(index: number) {
@@ -207,7 +210,7 @@ export function GamePlay({ levelData, initialEntry, startView, isSolved, onSolve
   }
 
   function showEvidence(index: number) {
-    if (index >= 0 && index < evidence.length) commit({ clueIndex: index, view: 'grid' });
+    if (index >= 0 && index < evidence.length) commit({ clueIndex: index });
   }
 
   function toggleEvidenceSheet() {

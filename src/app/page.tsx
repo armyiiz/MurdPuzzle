@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LevelData, ScreenState } from '../types/level';
 import { caseCatalog, isCaseAvailable } from '../data/allCases';
 import { findOpenInvestigations, readCaseProgress, readCompletedCases, writeCompletedCases } from '../data/caseProgress';
@@ -11,20 +11,64 @@ import { LevelSelect } from '../components/screens/LevelSelect';
 import { CaseSelect } from '../components/screens/CaseSelect';
 import { GamePlay } from '../components/screens/GamePlay';
 
-type OpenCase = {
-  data: LevelData;
-  entry: ReturnType<typeof readCaseProgress>;
-  view: 'clues' | 'grid';
-};
+type View = 'clues' | 'grid';
+type CaseEntry = ReturnType<typeof readCaseProgress>;
+type OtherScreen = Exclude<ScreenState, 'GAME'>;
+type Navigation = { level: number; step: number } & (
+  { screen: OtherScreen } | { screen: 'GAME'; caseId: string; view: View; readerBehind?: boolean }
+);
+
+const home: Navigation = { screen: 'MENU', level: 1, step: 0 };
+
+function writeNavigation(next: Navigation, replace = false) {
+  const state = { ...window.history.state, murdPuzzle: next };
+  if (replace) window.history.replaceState(state, '');
+  else window.history.pushState(state, '');
+}
 
 export default function Home() {
-  const [screen, setScreen] = useState<ScreenState>('MENU');
-  const [selectedLevel, setSelectedLevel] = useState(1);
-  const [selectedCase, setSelectedCase] = useState<OpenCase | null>(null);
+  const [navigation, setNavigation] = useState<Navigation>(home);
+  const currentNavigation = useRef<Navigation>(home);
+  const [caseEntry, setCaseEntry] = useState<CaseEntry | null>(null);
   const [solvedCases, setSolvedCases] = useState<string[]>([]);
   const [openIds, setOpenIds] = useState<string[]>([]);
   const [storageReady, setStorageReady] = useState(false);
   const [storageError, setStorageError] = useState(false);
+  const { screen, level: selectedLevel } = navigation;
+
+  const applyNavigation = useCallback((next: Navigation, entry?: CaseEntry) => {
+    const previous = currentNavigation.current;
+    if (next.screen === 'GAME' && (previous.screen !== 'GAME' || next.caseId !== previous.caseId)) {
+      setCaseEntry(entry ?? readCaseProgress(next.caseId));
+    }
+    currentNavigation.current = next;
+    setNavigation(next);
+  }, []);
+
+  useEffect(() => {
+    const originalScrollRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = 'manual';
+    writeNavigation(home, true);
+
+    function restoreNavigation(event: PopStateEvent) {
+      const next: Navigation = event.state?.murdPuzzle ?? home;
+      if (next.screen === 'GAME') {
+        const stored = readCompletedCases();
+        const isKnown = caseCatalog.some(caseData => caseData.id === next.caseId);
+        if (!isKnown || (stored && !isCaseAvailable(next.caseId, stored))) {
+          applyNavigation({ screen: 'CASE_SELECT', level: next.level, step: next.step });
+          return;
+        }
+      }
+      applyNavigation(next);
+    }
+
+    window.addEventListener('popstate', restoreNavigation);
+    return () => {
+      window.removeEventListener('popstate', restoreNavigation);
+      window.history.scrollRestoration = originalScrollRestoration;
+    };
+  }, [applyNavigation]);
 
   useEffect(() => {
     function restore() {
@@ -59,12 +103,35 @@ export default function Home() {
   const nextCase = caseCatalog.find(caseData => !solvedCases.includes(caseData.id) && isCaseAvailable(caseData.id, solvedCases));
   const featuredCase = recentCase ?? nextCase;
 
-  function openCase(caseData: LevelData, forcedView?: OpenCase['view']) {
+  function openScreen(next: OtherScreen, level = selectedLevel) {
+    const previous = currentNavigation.current;
+    if (previous.screen === next && previous.level === level) return;
+    const destination: Navigation = { screen: next, level, step: previous.step + 1 };
+    writeNavigation(destination);
+    applyNavigation(destination);
+  }
+
+  function openCase(caseData: LevelData, forcedView?: View) {
     if (!isCaseAvailable(caseData.id, solvedCases)) return;
     const entry = readCaseProgress(caseData.id);
-    setSelectedLevel(caseData.difficulty);
-    setSelectedCase({ data: caseData, entry, view: forcedView ?? entry.progress.view });
-    setScreen('GAME');
+    const destination: Navigation = {
+      screen: 'GAME', level: caseData.difficulty, caseId: caseData.id,
+      view: forcedView ?? entry.progress.view, step: currentNavigation.current.step + 1,
+    };
+    writeNavigation(destination);
+    applyNavigation(destination, entry);
+  }
+
+  function openCaseView(view: View) {
+    const previous = currentNavigation.current;
+    if (previous.screen !== 'GAME' || previous.view === view) return;
+    if (view === 'clues' && previous.readerBehind) {
+      window.history.back();
+      return;
+    }
+    const destination: Navigation = { ...previous, view, readerBehind: view === 'grid', step: previous.step + 1 };
+    writeNavigation(destination);
+    applyNavigation(destination);
   }
 
   function setProgress(ids: string[]) {
@@ -86,11 +153,12 @@ export default function Home() {
   }
 
   function goBack() {
-    if (screen === 'GAME' || screen === 'LEVEL_SELECT') setScreen('CASE_SELECT');
-    else setScreen('MENU');
+    if (currentNavigation.current.step > 0) window.history.back();
+    else openScreen('MENU');
   }
 
-  const followingCase = selectedCase ? caseCatalog[caseCatalog.indexOf(selectedCase.data) + 1] : undefined;
+  const selectedCase = navigation.screen === 'GAME' ? caseCatalog.find(caseData => caseData.id === navigation.caseId) : undefined;
+  const followingCase = selectedCase ? caseCatalog[caseCatalog.indexOf(selectedCase) + 1] : undefined;
 
   return (
     <div className="mp-shell">
@@ -102,16 +170,16 @@ export default function Home() {
                 <i className="fa-solid fa-arrow-left" aria-hidden="true" />
               </button>
             )}
-            <button type="button" className="mp-brand" onClick={() => setScreen('MENU')} aria-label="หน้าหลัก MurdPuzzle">
+            <button type="button" className="mp-brand" onClick={() => openScreen('MENU')} aria-label="หน้าหลัก MurdPuzzle">
               <span className="mp-brand-icon"><i className="fa-solid fa-magnifying-glass" aria-hidden="true" /></span>
               <span>MurdPuzzle</span>
             </button>
           </div>
           <div className="mp-topbar-actions">
-            <button type="button" className="mp-icon-button" onClick={() => setScreen('HOW_TO_PLAY')} aria-label="วิธีเล่น" title="วิธีเล่น" aria-current={screen === 'HOW_TO_PLAY' ? 'page' : undefined}>
+            <button type="button" className="mp-icon-button" onClick={() => openScreen('HOW_TO_PLAY')} aria-label="วิธีเล่น" title="วิธีเล่น" aria-current={screen === 'HOW_TO_PLAY' ? 'page' : undefined}>
               <i className="fa-solid fa-circle-question" aria-hidden="true" />
             </button>
-            <button type="button" className="mp-icon-button" onClick={() => setScreen('SETTINGS')} aria-label="ตั้งค่า" title="ตั้งค่า" aria-current={screen === 'SETTINGS' ? 'page' : undefined}>
+            <button type="button" className="mp-icon-button" onClick={() => openScreen('SETTINGS')} aria-label="ตั้งค่า" title="ตั้งค่า" aria-current={screen === 'SETTINGS' ? 'page' : undefined}>
               <i className="fa-solid fa-gear" aria-hidden="true" />
             </button>
           </div>
@@ -127,32 +195,30 @@ export default function Home() {
             ready={storageReady}
             completed={solvedCases.length}
             onPlay={openCase}
-            onArchive={() => setScreen('CASE_SELECT')}
+            onArchive={() => openScreen('CASE_SELECT')}
           />
         )}
-        {screen === 'HOW_TO_PLAY' && <HowToPlay onStart={() => featuredCase ? openCase(featuredCase, 'clues') : setScreen('CASE_SELECT')} />}
+        {screen === 'HOW_TO_PLAY' && <HowToPlay onStart={() => featuredCase ? openCase(featuredCase, 'clues') : openScreen('CASE_SELECT')} />}
         {screen === 'LEVEL_SELECT' && (
-          <LevelSelect solvedCases={solvedCases} selectedLevel={selectedLevel} onSelect={level => {
-            setSelectedLevel(level);
-            setScreen('CASE_SELECT');
-          }} />
+          <LevelSelect solvedCases={solvedCases} selectedLevel={selectedLevel} onSelect={level => openScreen('CASE_SELECT', level)} />
         )}
         {screen === 'CASE_SELECT' && (
           <CaseSelect
             level={selectedLevel} solvedCases={solvedCases} openIds={openIds}
-            onLevels={() => setScreen('LEVEL_SELECT')} onPlay={openCase}
+            onLevels={() => openScreen('LEVEL_SELECT')} onPlay={openCase}
           />
         )}
-        {screen === 'GAME' && selectedCase && (
+        {navigation.screen === 'GAME' && selectedCase && caseEntry && (
           <GamePlay
-            key={selectedCase.data.id}
-            levelData={selectedCase.data}
-            initialEntry={selectedCase.entry}
-            startView={selectedCase.view}
-            isSolved={solvedCases.includes(selectedCase.data.id)}
+            key={selectedCase.id}
+            levelData={selectedCase}
+            initialEntry={caseEntry}
+            view={navigation.view}
+            onViewChange={openCaseView}
+            isSolved={solvedCases.includes(selectedCase.id)}
             onSolve={completeCase}
             onNext={followingCase ? () => openCase(followingCase) : undefined}
-            onArchive={() => setScreen('CASE_SELECT')}
+            onArchive={() => openScreen('CASE_SELECT')}
           />
         )}
         {screen === 'SETTINGS' && <SettingsScreen onSetProgress={setProgress} />}
@@ -161,10 +227,10 @@ export default function Home() {
       {screen !== 'GAME' && (
         <nav className="mp-nav" aria-label="เมนูหลัก">
           <div className="mp-nav-inner">
-            <button type="button" onClick={() => setScreen('MENU')} aria-current={screen === 'MENU' ? 'page' : undefined}>
+            <button type="button" onClick={() => openScreen('MENU')} aria-current={screen === 'MENU' ? 'page' : undefined}>
               <i className="fa-solid fa-house" aria-hidden="true" /><span>หน้าหลัก</span>
             </button>
-            <button type="button" onClick={() => setScreen('CASE_SELECT')} aria-current={screen === 'CASE_SELECT' || screen === 'LEVEL_SELECT' ? 'page' : undefined}>
+            <button type="button" onClick={() => openScreen('CASE_SELECT')} aria-current={screen === 'CASE_SELECT' || screen === 'LEVEL_SELECT' ? 'page' : undefined}>
               <i className="fa-solid fa-folder-open" aria-hidden="true" /><span>แฟ้มคดี</span>
             </button>
             <button type="button" onClick={() => featuredCase && openCase(featuredCase, 'grid')} disabled={!storageReady || !featuredCase}>
